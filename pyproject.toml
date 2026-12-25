@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cegitsu"
+version = "0.1.0"
+description = "Cegitsu: Certified Exact B-Rep CAD Kernel & Semantic/Constraint MCP Server"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT AND LicenseRef-Cegitsu-Binary"}
+authors = [{name = "tokiryo"}]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/tokiryo/cegitsu"
+Repository = "https://github.com/tokiryo/cegitsu"
+Releases = "https://github.com/tokiryo/cegitsu/releases"
+
+[project.scripts]
+cegitsu = "cegitsu.__main__:main"
+cegitsu-mcp = "cegitsu.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["cegitsu*"]
