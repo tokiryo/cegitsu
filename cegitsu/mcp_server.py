@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from cegitsu.binary_manager import CEGITSU_VERSION, ensure_cegitsu_binary, find_existing_binary
 from cegitsu.client import (
-    get_runs_dir,
+    get_runs_dir as _client_get_runs_dir,
     run_feature_dag as sdk_run_feature_dag,
     run_recipe as sdk_run_recipe,
 )
@@ -217,7 +217,7 @@ def get_runs_dir() -> Path:
     )
     if override:
         return Path(override).expanduser().resolve()
-    return (get_runs_dir()).resolve()
+    return _client_get_runs_dir().resolve()
 
 
 def resolve_local_path(p: str) -> Path:

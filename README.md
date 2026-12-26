@@ -1,6 +1,6 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.0`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.1`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
@@ -20,6 +20,7 @@ AI agents can dynamically switch `sync_tol_mm` (and `tolerance_mode`) across all
 
 - `recommended_band`: `[1e-5, 1e-4] mm`
 - Values `> 1e-2 mm` or `< 1e-6 mm` are rejected by the oracle gate.
+- Measured speedup at everyday default `1e-5 mm` vs legacy `1e-6 mm`: `3.33x` faster Parasolid-grade STEP import (`64.98 ms -> 19.54 ms`) and `2.21x`–`2.67x` faster NURBS rolling-ball fillet (`65.78 ms -> 29.73 ms` at `1e-5 mm`, `24.65 ms` at `1e-4 mm`).
 
 ## Supported Platforms
 

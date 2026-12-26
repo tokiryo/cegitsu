@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cegitsu"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cegitsu: Certified Exact B-Rep CAD Kernel & Semantic/Constraint MCP Server"
 readme = "README.md"
 requires-python = ">=3.9"
