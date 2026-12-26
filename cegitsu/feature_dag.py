@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 
-DAG_CACHE_SCHEMA_VERSION = "cegis-dag-cache-v1"
+DAG_CACHE_SCHEMA_VERSION = "cegis-dag-cache-v2"
 _EXPR_TOKEN_RE = re.compile(r"\$\{([^}]+)\}")
 _NODE_REF_PREFIX = "@node:"
 
@@ -206,12 +206,26 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _collect_input_file_fingerprints(
+def _resolve_and_fingerprint_inputs(
     node_spec: Dict[str, Any],
     base_dir: Optional[Path],
     resolve_path_fn: Callable[[Union[str, Path], Optional[Path]], Path],
 ) -> Dict[str, str]:
+    """Normalize the parameter-expanded node in place so the recipe reads the hashed files."""
     fingerprints: Dict[str, str] = {}
+
+    def record(container: Dict[str, Any], key: str, label: str) -> None:
+        raw = container.get(key)
+        if not isinstance(raw, str) or not raw.strip() or raw.startswith(_NODE_REF_PREFIX):
+            return
+        path = Path(raw).expanduser()
+        # Anchor even missing files here: the SDK otherwise falls back to cwd.
+        if base_dir is not None and not path.is_absolute():
+            path = base_dir / path
+        resolved = resolve_path_fn(path, None)
+        container[key] = str(resolved)
+        fingerprints[label] = _sha256_file(resolved) if resolved.is_file() else f"missing:{resolved}"
+
     file_keys = (
         "path",
         "step_path",
@@ -229,13 +243,12 @@ def _collect_input_file_fingerprints(
         "patch_path",
     )
     cmd = str(node_spec.get("op") or node_spec.get("cmd") or "").strip().lower().replace("-", "_")
+    if cmd == "load_step":
+        record(node_spec, "in", "in")
     for k in file_keys:
         if cmd in ("save_step", "export_stl", "slice_svg", "export_viewer_mesh") and k in ("path", "step_path"):
             continue
-        raw = node_spec.get(k)
-        if isinstance(raw, str) and raw.strip() and not raw.startswith(_NODE_REF_PREFIX):
-            lp = resolve_path_fn(raw, base_dir)
-            fingerprints[k] = _sha256_file(lp) if lp.is_file() else f"missing:{lp}"
+        record(node_spec, k, k)
 
     for list_k in ("keepouts", "targets", "parts"):
         arr = node_spec.get(list_k)
@@ -243,10 +256,7 @@ def _collect_input_file_fingerprints(
             for idx, elem in enumerate(arr):
                 if isinstance(elem, dict):
                     for pk in ("path", "step_path"):
-                        rv = elem.get(pk)
-                        if isinstance(rv, str) and rv.strip() and not rv.startswith(_NODE_REF_PREFIX):
-                            lp = resolve_path_fn(rv, base_dir)
-                            fingerprints[f"{list_k}[{idx}].{pk}"] = _sha256_file(lp) if lp.is_file() else f"missing:{lp}"
+                        record(elem, pk, f"{list_k}[{idx}].{pk}")
     return fingerprints
 
 
@@ -311,8 +321,8 @@ def execute_feature_dag(
         if any(d in dirty_nodes for d in deps):
             # Still compute deterministic Merkle key from upstream keys
             pass
+        file_fps = _resolve_and_fingerprint_inputs(node, dag_base_dir, resolve_path_fn)
         spec_for_hash = {k: v for k, v in node.items() if k not in ("description", "comment")}
-        file_fps = _collect_input_file_fingerprints(node, dag_base_dir, resolve_path_fn)
         key_payload = {
             "schema": DAG_CACHE_SCHEMA_VERSION,
             "tolerance_mode": tolerance_mode,
