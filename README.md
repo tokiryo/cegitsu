@@ -1,10 +1,12 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.1`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.2`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
 Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 mm` everyday default; configurable 5-tier `sync_tol_mm` in `[1e-6, 1e-2] mm` with `measured` `max_sync_err_mm`, `tolerance_tier`, `recommended_band`, and `strict_passed` provenance) and a single-use `ExactCertificate`. Topological invariants (closed 2-manifold, Euler-Poincaré, no self-intersection) are never relaxed.
+
+- **Global Cavity Boolean Self-Trimming & Structured Cusp Diagnostics (`v0.2.2`)**: `step_shell` handles colliding non-adjacent holes, coaxial stepped counterbores, and thin seal lips via coaxial planar D-split cavity Boolean self-trimming (`2.16e-8 mm` sync precision, OCCT `BRepCheck` valid), `$C^1$` knot-preserving freeform BSpline offsets, and structured `INV_SHELL_CURVATURE_CUSP` diagnostics reporting exact `face #<id>` and `min_curvature_radius_mm < |thickness_mm|`. Standalone `cegitsu selftest-phase8-step3` and `selftest-phase8-step4` also run self-contained with zero external fixture files.
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
