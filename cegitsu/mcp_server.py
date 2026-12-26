@@ -2083,7 +2083,10 @@ def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "id": req_id,
                 "result": {
                     "content": [{"type": "text", "text": json.dumps(stamped, ensure_ascii=False)}],
-                    "isError": False,
+                    "isError": any(
+                        stamped.get(k) is False
+                        for k in ("ok", "committed", "registry_committed", "watertight_certified")
+                    ),
                 },
             }
         except Exception as exc:
