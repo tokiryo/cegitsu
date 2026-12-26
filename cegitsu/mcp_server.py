@@ -2002,16 +2002,16 @@ def _read_frame(stdin_buf: Any) -> Tuple[Optional[bytes], str]:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.lower().startswith(b"content-length:"):
+        if stripped.lower().startswith((b"content-length:", b"content-type:")):
             headers: Dict[str, str] = {}
-            k, v = line.decode("utf-8").split(":", 1)
-            headers[k.strip().lower()] = v.strip()
-            while True:
-                hline = stdin_buf.readline()
-                if not hline or hline in (b"\r\n", b"\n"):
-                    break
-                hk, hv = hline.decode("utf-8").split(":", 1)
-                headers[hk.strip().lower()] = hv.strip()
+            while line not in (b"\r\n", b"\n"):
+                if not line.endswith(b"\n"):
+                    raise ValueError("Truncated MCP frame")
+                key, value = line.decode("utf-8").split(":", 1)
+                headers[key.strip().lower()] = value.strip()
+                line = stdin_buf.readline()
+            if "content-length" not in headers:
+                raise ValueError("Missing Content-Length")
             length = int(headers["content-length"])
             if length < 0:
                 raise ValueError("Negative Content-Length")
@@ -2022,8 +2022,12 @@ def _read_frame(stdin_buf: Any) -> Tuple[Optional[bytes], str]:
         return stripped, "line"
 
 
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 def _write_message(stdout_buf: Any, msg: Dict[str, Any], framing: str) -> None:
-    raw = json.dumps(msg, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(msg, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     if framing == "lsp":
         header = f"Content-Length: {len(raw)}\r\n\r\n".encode("utf-8")
         stdout_buf.write(header + raw)
@@ -2037,23 +2041,32 @@ def _rpc_error(req_id: Any, code: int, message: str) -> Dict[str, Any]:
 
 
 def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(req, dict) or req.get("jsonrpc", "2.0") != "2.0":
+    if not isinstance(req, dict) or req.get("jsonrpc") != "2.0":
         return _rpc_error(None, -32600, "Invalid Request")
     req_id = req.get("id")
-    if isinstance(req_id, bool) or not isinstance(req_id, (str, int, float, type(None))):
+    if (
+        isinstance(req_id, bool)
+        or not isinstance(req_id, (str, int, float, type(None)))
+        or (isinstance(req_id, float) and not math.isfinite(req_id))
+    ):
         return _rpc_error(None, -32600, "Invalid Request")
     method = req.get("method")
     if not isinstance(method, str) or not method:
         return _rpc_error(req_id, -32600, "Invalid Request")
-    params = req.get("params", {})
+    is_notification = "id" not in req
+    if is_notification:
+        return None
+
+    params = req.get("params")
+    if params is None:
+        params = {}
     if not isinstance(params, dict):
         return _rpc_error(req_id, -32602, "Invalid params")
 
-    if method.startswith("notifications/"):
-        return None
-
     if method == "initialize":
-        proto = params.get("protocolVersion") or "2024-11-05"
+        proto = params.get("protocolVersion", "2024-11-05")
+        if not isinstance(proto, str) or not proto:
+            return _rpc_error(req_id, -32602, "Invalid params")
         return {
             "jsonrpc": "2.0",
             "id": req_id,
@@ -2072,7 +2085,9 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
 
     if method == "tools/call":
         name = params.get("name")
-        arguments = params.get("arguments", {})
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
         if not isinstance(name, str) or not name or not isinstance(arguments, dict):
             return _rpc_error(req_id, -32602, "Invalid params")
         handler = TOOL_HANDLERS.get(name)
@@ -2123,13 +2138,7 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
                 },
             }
 
-    if req_id is None:
-        return None
-    return {
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "error": {"code": -32601, "message": f"Method not found: {method}"},
-    }
+    return _rpc_error(req_id, -32601, f"Method not found: {method}")
 
 
 class _CegitsuHttpHandler(BaseHTTPRequestHandler):
@@ -2139,7 +2148,7 @@ class _CegitsuHttpHandler(BaseHTTPRequestHandler):
         return
 
     def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -2173,7 +2182,7 @@ class _CegitsuHttpHandler(BaseHTTPRequestHandler):
 
         if path == "/mcp":
             try:
-                msg = json.loads(raw.decode("utf-8"))
+                msg = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
             except Exception as exc:
                 self._send_json(
                     HTTPStatus.BAD_REQUEST,
@@ -2256,7 +2265,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if payload is None:
             return 0
         try:
-            msg = json.loads(payload.decode("utf-8"))
+            msg = json.loads(payload.decode("utf-8"), parse_constant=_reject_constant)
         except (ValueError, RecursionError):
             _write_message(stdout_buf, _rpc_error(None, -32700, "Parse error"), framing)
             continue
