@@ -574,7 +574,7 @@ def execute_feature_dag(
 
     # Optional ProjectRegistry commit for user outputs
     if project_id is not None and report.get("ok", False) and user_output_files:
-        from viewer.project_registry import ProjectRegistry
+        from cegitsu.project_registry import ProjectRegistry
 
         reg = registry or ProjectRegistry(
             runs_dir=Path(runs_dir).resolve() if runs_dir else (cache_dir.parent).resolve(),
