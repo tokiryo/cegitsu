@@ -24,6 +24,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from cegitsu.binary_manager import ensure_cegitsu_binary
 
 MAX_VERTEX_TOL_MM = 1.0e-6
+DEFAULT_SYNC_TOL_MM = 1.0e-5
+RECOMMENDED_MAX_SYNC_TOL_MM = 1.0e-4
+MAX_SYNC_TOL_CAP_MM = 1.0e-2
 
 
 def get_runs_dir(runs_dir: Optional[Union[str, Path]] = None) -> Path:
@@ -96,27 +99,27 @@ def resolve_execution_mode(
 
 
 class CegisWorker:
-    """Persistent in-memory B-Rep handle session over `cegitsu worker-stdio` (NDJSON).
-
-    Example:
-        with CegitsuWorker() as w:
-            h1 = w.load_step("part.step")["handle"]
-            info = w.inspect(h1)
-            h2 = w.fillet(h1, radius_mm=0.35, edges=[0])["handle"]
-            w.save_step(h2, "out.step")
-    """
+    """Persistent in-memory B-Rep handle session over `cegitsu worker-stdio` (NDJSON)."""
 
     def __init__(
         self,
         *,
         mode: str = "local",
         local_bin: Optional[Union[str, Path]] = None,
+        tolerance_mode: str = "standard",
+        sync_tol_mm: Optional[float] = None,
         raise_on_error: bool = True,
         **_unused: Any,
     ) -> None:
         resolved_mode, bin_path = resolve_execution_mode(mode=mode, local_bin=local_bin)
         self.mode: str = resolved_mode
         self.local_bin: Path = bin_path
+        self.tolerance_mode: str = (tolerance_mode or "standard").strip().lower()
+        self.sync_tol_mm: float = (
+            float(sync_tol_mm)
+            if sync_tol_mm is not None
+            else (1.0e-6 if self.tolerance_mode == "strict" else (1.0e-3 if self.tolerance_mode == "tolerant" else DEFAULT_SYNC_TOL_MM))
+        )
         self.raise_on_error: bool = raise_on_error
 
         self._proc: Optional[subprocess.Popen[str]] = None
@@ -138,8 +141,9 @@ class CegisWorker:
         if self.is_running:
             return self
         self._closed = False
+        tol_args = ["--tolerance-mode", self.tolerance_mode, "--sync-tol-mm", f"{self.sync_tol_mm:.17g}"]
         self._proc = subprocess.Popen(
-            [str(self.local_bin), "worker-stdio"],
+            [str(self.local_bin), "worker-stdio", *tol_args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1383,6 +1387,8 @@ def _make_oracle_verifier(
     local_bin: Path,
     remote_host: str,
     remote_dir: str,
+    tolerance_mode: str = "standard",
+    sync_tol_mm: float = DEFAULT_SYNC_TOL_MM,
 ):
     """Build a standalone ExactOracle STEP verifier callable for ProjectRegistry."""
 
@@ -1395,6 +1401,8 @@ def _make_oracle_verifier(
                 local_bin=local_bin,
                 remote_host=remote_host,
                 remote_dir=remote_dir,
+                tolerance_mode=tolerance_mode,
+                sync_tol_mm=sync_tol_mm,
                 raise_on_error=False,
             ) as w:
                 loaded = w.load_step(step_path, heal_ssi=True, check=False)
@@ -1407,7 +1415,7 @@ def _make_oracle_verifier(
                     }
                 insp = w.inspect(loaded["handle"], check=False)
                 max_sync = float(insp.get("max_sync_err_mm", loaded.get("max_sync_err_mm", 0.0)))
-                passed = bool(insp.get("oracle_passed", False)) and (max_sync <= MAX_VERTEX_TOL_MM)
+                passed = bool(insp.get("oracle_passed", False)) and (max_sync <= sync_tol_mm)
                 out = dict(insp)
                 out["oracle_passed"] = passed
                 out["max_sync_err_mm"] = max_sync
@@ -1432,7 +1440,7 @@ def run_recipe(
     local_bin: Optional[Union[str, Path]] = None,
     remote_host: Optional[str] = None,
     remote_dir: Optional[str] = None,
-    tolerance_mode: str = "strict",
+    tolerance_mode: str = "standard",
     sync_tol_mm: Optional[float] = None,
     raise_on_error: bool = False,
 ) -> Dict[str, Any]:
@@ -1494,6 +1502,14 @@ def run_recipe(
             report["stderr"] = stderr_txt
         report["return_code"] = rc
 
+        eff_tol_mode = (tolerance_mode or "standard").strip().lower()
+        eff_sync_tol = (
+            float(sync_tol_mm)
+            if sync_tol_mm is not None
+            else (1.0e-6 if eff_tol_mode == "strict" else (1.0e-3 if eff_tol_mode == "tolerant" else DEFAULT_SYNC_TOL_MM))
+        )
+        eff_commit_tol = min(MAX_SYNC_TOL_CAP_MM, max(MAX_VERTEX_TOL_MM, eff_sync_tol))
+
         if clean_project_id is not None:
             from cegitsu.project_registry import OracleGateRejectedError, ProjectRegistry
 
@@ -1506,6 +1522,8 @@ def run_recipe(
                         local_bin=bin_path,
                         remote_host=r_host,
                         remote_dir=r_dir,
+                        tolerance_mode=eff_tol_mode,
+                        sync_tol_mm=eff_commit_tol,
                     ),
                 )
 
@@ -1544,9 +1562,9 @@ def run_recipe(
                     if isinstance(s, dict) and not s.get("ok", False) and s.get("error"):
                         reject_reason = f"Step {s.get('step_index')} ({s.get('cmd')}): {s.get('error')}"
                         break
-            elif worst_sync_val is not None and (not math.isfinite(worst_sync_val) or worst_sync_val > MAX_VERTEX_TOL_MM):
+            elif worst_sync_val is not None and (not math.isfinite(worst_sync_val) or worst_sync_val > eff_commit_tol):
                 reject_reason = (
-                    f"ProjectRegistry commit requires strict <= 1e-6 mm (got {worst_sync_val:.6g} mm)"
+                    f"ProjectRegistry commit requires <= {eff_commit_tol:g} mm (got {worst_sync_val:.6g} mm)"
                 )
             elif not oracle_sum.get("all_passed", False) or not oracle_sum.get("within_tolerance", False):
                 reject_reason = (
@@ -1562,16 +1580,16 @@ def run_recipe(
                     spath = Path(str(out_item.get("path", ""))).resolve()
                     pid = str(out_item.get("part_id") or spath.stem or f"part_{idx + 1}").strip()
                     max_sync = float(out_item.get("max_sync_err_mm", 1.0))
-                    if not math.isfinite(max_sync) or max_sync > MAX_VERTEX_TOL_MM:
+                    if not math.isfinite(max_sync) or max_sync > eff_commit_tol:
                         reject_reason = (
-                            f"ProjectRegistry commit requires strict <= 1e-6 mm "
+                            f"ProjectRegistry commit requires <= {eff_commit_tol:g} mm "
                             f"(got {max_sync:.6g} mm for part '{pid}')"
                         )
                         break
                     p_oracle_ok = (
                         bool(out_item.get("oracle_passed", False))
                         and bool(out_item.get("committed", False))
-                        and (max_sync <= MAX_VERTEX_TOL_MM)
+                        and (max_sync <= eff_commit_tol)
                         and spath.is_file()
                     )
                     part_entry: Dict[str, Any] = {
@@ -1622,6 +1640,7 @@ def run_recipe(
                         recipe=recipe_doc,
                         description=ver_desc,
                         metadata=ver_meta,
+                        max_sync_tol_mm=eff_commit_tol,
                     )
                     report["registry_committed"] = True
                     report["project_id"] = detail["project_id"]
@@ -1691,7 +1710,7 @@ def run_feature_dag(
     local_bin: Optional[Union[str, Path]] = None,
     remote_host: Optional[str] = None,
     remote_dir: Optional[str] = None,
-    tolerance_mode: str = "strict",
+    tolerance_mode: str = "standard",
     sync_tol_mm: Optional[float] = None,
     raise_on_error: bool = False,
 ) -> Dict[str, Any]:
@@ -1703,6 +1722,12 @@ def run_feature_dag(
     r_dir = (remote_dir or os.environ.get("CEGIS_OFFLOAD_DIR") or "").strip()
     eff_runs = get_runs_dir(runs_dir)
     eff_cache = Path(cache_dir).expanduser().resolve() if cache_dir is not None else (eff_runs / ".dag_cache")
+    eff_tol_mode = (tolerance_mode or "standard").strip().lower()
+    eff_sync_tol = (
+        float(sync_tol_mm)
+        if sync_tol_mm is not None
+        else (1.0e-6 if eff_tol_mode == "strict" else (1.0e-3 if eff_tol_mode == "tolerant" else DEFAULT_SYNC_TOL_MM))
+    )
 
     return execute_feature_dag(
         dag,
@@ -1715,6 +1740,8 @@ def run_feature_dag(
             local_bin=bin_path,
             remote_host=r_host,
             remote_dir=r_dir,
+            tolerance_mode=eff_tol_mode,
+            sync_tol_mm=eff_sync_tol,
         ),
         param_overrides=param_overrides,
         force_rebuild=force_rebuild,

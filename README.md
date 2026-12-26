@@ -1,115 +1,142 @@
 # Cegitsu
 
-**Certified Exact B-Rep CAD Kernel & Semantic/Constraint MCP Engine** (`cegitsu`, derived from `CEGIS` × `誠実 [Seijitsu]`).
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.0`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
-Cegitsu is a standalone B-Rep CAD kernel and Model Context Protocol (MCP) server with zero external CAD kernel runtime dependencies. A single self-contained, precompiled native C++20 binary (`darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `windows-x86_64`) is distributed via [GitHub Releases](https://github.com/tokiryo/cegitsu/releases) with automatic first-run download and SHA-256 verification.
+## Honest Exactness Guarantee
 
-- **Honest Exactness Guarantee**: Every B-Rep modeling operation is gated by an independent `ExactOracle` (`<= 1e-6 mm` strict geometric sync tolerance by default; optional `tolerant` mode capped at `<= 1e-2 mm` with `strict_passed` provenance) and a single-use `ExactCertificate`.
+Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 mm` everyday default; configurable 5-tier `sync_tol_mm` in `[1e-6, 1e-2] mm` with `measured` `max_sync_err_mm`, `tolerance_tier`, `recommended_band`, and `strict_passed` provenance) and a single-use `ExactCertificate`. Topological invariants (closed 2-manifold, Euler-Poincaré, no self-intersection) are never relaxed.
 
-> **日本語概要**: Cegitsu は外部 CAD カーネルに依存しない純血 C++20 製の厳密 B-Rep CAD カーネル＆セマンティック／制約ベース MCP エンジンです。コンパイル不要で、初回実行時に GitHub Releases から対応 OS 向けのネイティブバイナリを自動取得・SHA-256 検証してすぐに利用できます。
+## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
----
+AI agents can dynamically switch `sync_tol_mm` (and `tolerance_mode`) across all 29 geometric MCP tools depending on the task (everyday precision/speed balance, fast external STEP import, or draft exploration):
+
+| `sync_tol_mm` | Tier (`tolerance_tier`) | Recommendation / Use Case |
+| --- | --- | --- |
+| `1e-6` (`1 nm`) | `min_not_recommended` | 非推奨・最小（Minimum floor / legacy `strict`; heavy spline healing, for benchmark verification only） |
+| **`1e-5` (`10 nm`)** | **`recommended` (Default)** | **普段使い用・最小（Everyday recommended min, default `standard`; Parasolid-grade precision）** |
+| **`1e-4` (`0.1 µm`)** | **`recommended`** | **普段使い用・最大（Everyday recommended max; fast external STEP import, OCCT-grade precision）** |
+| `1e-3` (`1 µm`) | `fast_not_recommended` | 非推奨・最速（Fastest draft exploration, `tolerant` default; not recommended for final output） |
+| `1e-2` (`10 µm`) | `max_not_recommended` | 非推奨・最大（Hard ceiling for rescuing noisy external STEP files; `> 1e-2` is rejected） |
+
+- `recommended_band`: `[1e-5, 1e-4] mm`
+- Values `> 1e-2 mm` or `< 1e-6 mm` are rejected by the oracle gate.
 
 ## Supported Platforms
 
-- **macOS Apple Silicon** (`darwin-arm64`, macOS 12+)
-- **macOS Intel** (`darwin-x86_64`, macOS 12+)
-- **Linux x86_64** (`linux-x86_64`, static C++ runtime)
-- **Windows x86_64** (`windows-x86_64`, standalone `cegitsu.exe`, zero external DLLs)
-- **Python `>= 3.9`** (standard library only, zero PyPI dependencies)
+- `darwin-arm64` (macOS 12+)
+- `darwin-x86_64` (macOS 12+)
+- `linux-x86_64`
+- `windows-x86_64` (`cegitsu.exe`)
+- Python `>= 3.9` (stdlib only, zero PyPI deps)
 
----
+## Quick Start
 
-## Quick Start (Zero Compilation Required)
+### 1. Run directly via `uvx` (zero install)
 
-> **クイックスタート**: ビルドや pip 依存の追加は不要です。`uvx` / `uv` またはシステム標準の `python3` だけで即座に起動できます。
+```bash
+uvx --from git+https://github.com/tokiryo/cegitsu cegitsu-mcp
+```
 
-1. **Run directly via `uvx` (stdio MCP)**:
+### 2. Install as a persistent tool via `uv`
 
-   ```bash
-   uvx --from git+https://github.com/tokiryo/cegitsu cegitsu-mcp
-   ```
+```bash
+uv tool install git+https://github.com/tokiryo/cegitsu
+cegitsu install
+cegitsu mcp
+```
 
-2. **Install CLI & MCP globally via `uv`**:
+### 3. Clone and run from source
 
-   ```bash
-   uv tool install git+https://github.com/tokiryo/cegitsu
-   cegitsu install
-   cegitsu mcp
-   ```
-
-3. **Or clone & run with system `python3` (zero `pip` / `uv` required)**:
-
-   ```bash
-   git clone https://github.com/tokiryo/cegitsu.git
-   cd cegitsu
-   python3 -m cegitsu install
-   python3 mcp/cegitsu_mcp_server.py
-   ```
-
----
+```bash
+git clone https://github.com/tokiryo/cegitsu.git && cd cegitsu && python3 -m cegitsu install && python3 mcp/cegitsu_mcp_server.py
+```
 
 ## Transport Modes & `p3cad` Integration
 
-### 1. stdio JSON-RPC 2.0 MCP (default)
+### 1. stdio JSON-RPC 2.0 MCP
 
-- **Server name**: `cegitsu-mcp` (32 tools)
-- **Command**: `cegitsu-mcp` (or `python3 /path/to/cegitsu/mcp/cegitsu_mcp_server.py`)
+```bash
+cegitsu-mcp
+```
 
-### 2. HTTP `/mcp` + Viewer Mesh Bridge (`--http`)
+Exposes all 32 MCP tools over standard input/output for MCP clients.
+
+### 2. HTTP `/mcp` + Viewer Mesh Bridge
 
 ```bash
 cegitsu-mcp --http --host 127.0.0.1 --port 8983
 ```
 
-At startup, the server prints a single-line JSON readiness banner:
+Readiness JSON emitted on startup:
 
 ```json
 {"ready": true, "server": "cegitsu-mcp", "host": "127.0.0.1", "port": 8983, "origin": "http://127.0.0.1:8983", "mcpUrl": "http://127.0.0.1:8983/mcp"}
 ```
 
-**Endpoints**:
+Available HTTP endpoints:
 
 - `GET /health` (`/api/health`)
-- `POST /mcp` (JSON-RPC 2.0 MCP over HTTP)
-- `POST /api/export-viewer-mesh` (`{"step_path": "/abs/path/part.step"}` -> returns `{"ok": true, "mesh": {..., "format": "cegis-viewer-mesh-v1"}, "audit": {...}}`)
+- `POST /mcp`
+- `POST /api/export-viewer-mesh`
 
-### 3. Direct Native CLI Tessellation (`cegis-viewer-mesh-v1`)
+### 3. Direct Native CLI Tessellation
 
 ```bash
 cegitsu export-viewer-mesh --in part.step --out mesh.json
 ```
 
-Emits `"format": "cegis-viewer-mesh-v1"` (`positions`, `normals`, `indices`, `faces` [with `semantic_tags`], `edges`, `bbox_min`, `bbox_max` in `mm` / `deg`), compatible out-of-the-box with [`p3cad`](https://github.com/tokiryo/p3cad) even without Plasticity running.
-
----
+Outputs `"format": "cegis-viewer-mesh-v1"` containing `positions`, `normals`, `indices`, `faces` (with `semantic_tags`), `edges`, `bbox_min`, and `bbox_max` in `mm` / `deg`, compatible with [`p3cad`](https://github.com/tokiryo/p3cad).
 
 ## 32 MCP Tools Overview
 
-1. **Semantic Tags, Relational Selectors & Diagnostics**
-   - `inspect_brep`, `tag_entities`, `select_entities`, `diagnose_brep`
-2. **Constraint-First Operations & Declarative Feature DAG**
-   - `cut_clearance_opening`, `place_feature_avoiding`, `fillet_max_feasible`, `boolean_feature_constrained`, `check_danger_band`, `run_feature_dag`, `run_recipe`
-3. **Exact Solid & Surface B-Rep Modeling**
-   - `step_roundtrip`, `step_extrude`, `step_transform`, `step_chamfer`, `step_fillet`, `step_boolean`, `step_shell`, `step_extract_sheet`, `step_offset_sheet`, `step_thicken`, `step_split_body`, `step_loft`, `step_patch`
-4. **Spatial Probes, Assembly Audit, Watertight STL & Project Registry**
-   - `ray_probe`, `slice_svg`, `mass_props`, `audit_assembly`, `export_stl`, `list_projects`, `get_version_detail`, `list_viewer_comments`
+### 1. Inspection, Semantic Tagging & Diagnostics
+- `inspect_brep`
+- `tag_entities`
+- `select_entities`
+- `diagnose_brep`
 
----
+### 2. Constraint-First Modeling, DAG & Recipes
+- `cut_clearance_opening`
+- `place_feature_avoiding`
+- `fillet_max_feasible`
+- `boolean_feature_constrained`
+- `check_danger_band`
+- `run_feature_dag`
+- `run_recipe`
+
+### 3. Core STEP B-Rep & Sheet Operations
+- `step_roundtrip`
+- `step_extrude`
+- `step_transform`
+- `step_chamfer`
+- `step_fillet`
+- `step_boolean`
+- `step_shell`
+- `step_extract_sheet`
+- `step_offset_sheet`
+- `step_thicken`
+- `step_split_body`
+- `step_loft`
+- `step_patch`
+
+### 4. Analysis, Export & Project Registry
+- `ray_probe`
+- `slice_svg`
+- `mass_props`
+- `audit_assembly`
+- `export_stl`
+- `list_projects`
+- `get_version_detail`
+- `list_viewer_comments`
 
 ## Environment Variables
 
-| Variable | Description |
-| --- | --- |
-| `CEGITSU_BIN` | Override path to the native `cegitsu` executable |
-| `CEGITSU_CACHE_DIR` | Directory used to cache downloaded release binaries |
-| `CEGITSU_RUNS_DIR` | Working/output directory for modeling runs and artifacts |
-| `CEGITSU_MCP_HOST` | Default bind host for `--http` mode |
-| `CEGITSU_MCP_PORT` | Default bind port for `--http` mode |
-
----
+- `CEGITSU_BIN`: Override path to the native `cegitsu` binary.
+- `CEGITSU_CACHE_DIR`: Directory for downloaded/cached native engine binaries.
+- `CEGITSU_RUNS_DIR`: Directory for intermediate STEP/mesh artifacts and run logs.
+- `CEGITSU_MCP_HOST`: Default HTTP bind host for `cegitsu-mcp --http`.
+- `CEGITSU_MCP_PORT`: Default HTTP bind port for `cegitsu-mcp --http`.
 
 ## License
 
-- **MIT License**: Python MCP server, SDK, Feature DAG, and adapters.
-- **Cegitsu Precompiled Engine Binary License**: See [`LICENSE`](LICENSE).
+MIT License + Cegitsu Precompiled Engine Binary License ([`LICENSE`](LICENSE)).

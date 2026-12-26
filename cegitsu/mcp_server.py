@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Cegitsu MCP server (JSON-RPC 2.0 over stdio and optional HTTP `/mcp`, Python 3.9+ stdlib only).
-
-Exposes 32 exact B-Rep CAD tools: persistent semantic tags, relational entity selectors,
-constraint-driven modeling primitives, Danger-Band pre-commit gating (1e-6 < gap <= 0.15 mm),
-carrier-accurate ray probing, 2D SVG slicing, declarative Feature DAGs, and lossless
-AP242 STEP operations backed by the precompiled Cegitsu native binary.
-"""
+"""Cegitsu MCP server (JSON-RPC 2.0 over stdio and optional HTTP `/mcp`, Python 3.9+ stdlib only)."""
 
 from __future__ import annotations
 
@@ -38,32 +32,61 @@ def resolve_active_local_bin() -> Path:
     return ensure_cegitsu_binary(auto_download=True)
 
 
+MIN_SYNC_TOL_MM = 1.0e-6               # 1e-6: 推奨しない最小 (minimum floor)
 STRICT_SYNC_TOL_MM = 1.0e-6
-DEFAULT_TOLERANT_SYNC_TOL_MM = 1.0e-3
-MAX_TOLERANT_SYNC_CAP_MM = 1.0e-2
+DEFAULT_SYNC_TOL_MM = 1.0e-5           # 1e-5: 普段使い用最小 (DEFAULT)
+RECOMMENDED_MAX_SYNC_TOL_MM = 1.0e-4   # 1e-4: 普段使い用最大
+DEFAULT_TOLERANT_SYNC_TOL_MM = 1.0e-3  # 1e-3: 推奨しないが、最速
+MAX_TOLERANT_SYNC_CAP_MM = 1.0e-2      # 1e-2: 推奨しない最大 (hard ceiling)
 NON_GEOMETRY_TOOLS = frozenset({"list_viewer_comments", "list_projects", "get_version_detail"})
+
+
+def _classify_tolerance_tier(tol_mm: float) -> Tuple[str, bool]:
+    """Classify sync_tol_mm into the 5-tier Cegitsu guideline and (tier_name, recommended_band)."""
+    if tol_mm < DEFAULT_SYNC_TOL_MM * (1.0 - 1e-12):
+        return "min_not_recommended", False
+    if tol_mm <= RECOMMENDED_MAX_SYNC_TOL_MM * (1.0 + 1e-12):
+        return "recommended", True
+    if tol_mm <= DEFAULT_TOLERANT_SYNC_TOL_MM * (1.0 + 1e-12):
+        return "fast_not_recommended", False
+    return "max_not_recommended", False
 
 
 def _resolve_tolerance_params(args: Dict[str, Any]) -> Tuple[str, float]:
     """Validate and resolve (tolerance_mode, requested_sync_tol_mm).
 
-    Defaults strictly to ("strict", 1e-6). Rejects any sync_tol_mm > 1e-2 mm
-    (hard cap in tolerant mode) or > 1e-6 mm in strict mode.
+    5-tier sync_tol_mm contract (allowed [1e-6, 1e-2] mm):
+      - 1e-6 mm: min_not_recommended (legacy 'strict' floor)
+      - 1e-5 mm: recommended everyday min (DEFAULT, 'standard')
+      - 1e-4 mm: recommended everyday max ('standard')
+      - 1e-3 mm: fast_not_recommended (default when tolerance_mode='tolerant')
+      - 1e-2 mm: max_not_recommended (hard cap)
     """
     raw_mode = args.get("tolerance_mode")
+    explicit_mode = False
     if raw_mode is None or (isinstance(raw_mode, str) and not raw_mode.strip()):
-        mode = "strict"
+        mode = "standard"
     elif isinstance(raw_mode, str):
         mode = raw_mode.strip().lower()
+        explicit_mode = True
     else:
-        raise ValueError(f"Invalid tolerance_mode: {raw_mode!r}. Must be 'strict' or 'tolerant'.")
+        raise ValueError(
+            f"Invalid tolerance_mode: {raw_mode!r}. Must be 'strict', 'standard', or 'tolerant'."
+        )
 
-    if mode not in ("strict", "tolerant"):
-        raise ValueError(f"Invalid tolerance_mode: {raw_mode!r}. Must be 'strict' or 'tolerant'.")
+    if mode not in ("strict", "standard", "tolerant"):
+        raise ValueError(
+            f"Invalid tolerance_mode: {raw_mode!r}. Must be 'strict', 'standard', or 'tolerant'."
+        )
 
     raw_tol = args.get("sync_tol_mm")
     if raw_tol is None:
-        tol = STRICT_SYNC_TOL_MM if mode == "strict" else DEFAULT_TOLERANT_SYNC_TOL_MM
+        if mode == "strict":
+            tol = STRICT_SYNC_TOL_MM
+        elif mode == "tolerant":
+            tol = DEFAULT_TOLERANT_SYNC_TOL_MM
+        else:
+            tol = DEFAULT_SYNC_TOL_MM
     else:
         if isinstance(raw_tol, bool):
             raise ValueError("sync_tol_mm must be a finite positive number, not bool.")
@@ -71,11 +94,20 @@ def _resolve_tolerance_params(args: Dict[str, Any]) -> Tuple[str, float]:
             tol = float(raw_tol)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid sync_tol_mm: {raw_tol!r}.") from exc
-        if not math.isfinite(tol) or tol <= 0.0:
-            raise ValueError(f"sync_tol_mm must be finite and > 0 (got {raw_tol!r}).")
+        if not math.isfinite(tol) or tol < MIN_SYNC_TOL_MM:
+            raise ValueError(
+                f"sync_tol_mm must be >= {MIN_SYNC_TOL_MM} mm (minimum floor; got {raw_tol!r})."
+            )
+        if not explicit_mode:
+            if tol <= STRICT_SYNC_TOL_MM * (1.0 + 1e-12):
+                mode = "strict"
+            elif tol <= RECOMMENDED_MAX_SYNC_TOL_MM * (1.0 + 1e-12):
+                mode = "standard"
+            else:
+                mode = "tolerant"
 
-    cap = MAX_TOLERANT_SYNC_CAP_MM if mode == "tolerant" else STRICT_SYNC_TOL_MM
-    if tol > cap:
+    cap = STRICT_SYNC_TOL_MM if mode == "strict" else MAX_TOLERANT_SYNC_CAP_MM
+    if tol > cap * (1.0 + 1e-12):
         raise ValueError(
             f"sync_tol_mm={tol} exceeds maximum allowed cap {cap} mm for tolerance_mode='{mode}'."
         )
@@ -164,12 +196,15 @@ def _stamp_tolerance_fields(
     tol_mode: str,
     req_tol_mm: float,
 ) -> Dict[str, Any]:
-    """Always stamp dual-tolerance telemetry fields onto every MCP tool JSON output."""
+    """Always stamp 5-tier tolerance telemetry fields onto every MCP tool JSON output."""
     out = dict(res) if isinstance(res, dict) else {"result": res}
     measured = _extract_max_sync_err_mm(out)
     strict_ok = _evaluate_strict_passed(tool_name, out, measured)
+    tier, rec_band = _classify_tolerance_tier(req_tol_mm)
     out["tolerance_mode"] = tol_mode
     out["requested_sync_tol_mm"] = req_tol_mm
+    out["tolerance_tier"] = tier
+    out["recommended_band"] = rec_band
     out["max_sync_err_mm"] = measured
     out["strict_passed"] = strict_ok
     return out
@@ -1892,21 +1927,26 @@ TOOLS: List[Dict[str, Any]] = [
 _TOLERANCE_SCHEMA_PROPERTIES: Dict[str, Any] = {
     "tolerance_mode": {
         "type": "string",
-        "enum": ["strict", "tolerant"],
-        "default": "strict",
+        "enum": ["strict", "standard", "tolerant"],
+        "default": "standard",
         "description": (
-            "Geometric sync tolerance mode. 'strict' (default, 1e-6 mm) enforces the full "
-            "ExactOracle contract. 'tolerant' relaxes ONLY edge/vertex geometric sync "
-            "(INV_3D_PCURVE_SYNC) up to sync_tol_mm (hard cap 1e-2 mm); topological "
-            "invariants are never loosened."
+            "Geometric sync tolerance preset. 'standard' (default, 1e-5 mm; recommended everyday band 1e-5..1e-4 mm); "
+            "'strict' (1e-6 mm minimum floor, not recommended for everyday speed); "
+            "'tolerant' (1e-3 mm fastest draft, capped at 1e-2 mm). Topological invariants are never loosened."
         ),
     },
     "sync_tol_mm": {
         "type": "number",
+        "default": 1.0e-5,
+        "minimum": 1.0e-6,
+        "maximum": 1.0e-2,
         "description": (
-            "Optional geometric sync tolerance in mm. Defaults to 1e-6 in 'strict' mode "
-            "(max 1e-6) and 1e-3 in 'tolerant' mode (hard cap 1e-2 mm; requests > 1e-2 mm "
-            "are rejected)."
+            "Geometric sync tolerance in mm (default 1e-5, allowed [1e-6, 1e-2]). "
+            "5-tier guideline: 1e-6 = min (not recommended, slow heavy healing); "
+            "1e-5 = everyday recommended min (default, Parasolid-grade); "
+            "1e-4 = everyday recommended max (fast external STEP); "
+            "1e-3 = fastest draft (not recommended); "
+            "1e-2 = max ceiling (not recommended; >1e-2 rejected)."
         ),
     },
 }
@@ -2027,8 +2067,8 @@ def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "isError": True,
                 },
             }
-        tol_mode = "strict"
-        req_tol = STRICT_SYNC_TOL_MM
+        tol_mode = "standard"
+        req_tol = DEFAULT_SYNC_TOL_MM
         try:
             tol_mode, req_tol = _resolve_tolerance_params(arguments)
             if name in NON_GEOMETRY_TOOLS:
@@ -2046,10 +2086,13 @@ def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 },
             }
         except Exception as exc:
+            tier, rec_band = _classify_tolerance_tier(req_tol)
             err_payload = {
                 "error": str(exc),
                 "tolerance_mode": tol_mode,
                 "requested_sync_tol_mm": req_tol,
+                "tolerance_tier": tier,
+                "recommended_band": rec_band,
                 "max_sync_err_mm": None,
                 "strict_passed": False,
             }

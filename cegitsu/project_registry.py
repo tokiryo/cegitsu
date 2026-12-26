@@ -283,6 +283,7 @@ class ProjectRegistry:
         oracle_verifier: Optional[Callable[[Path], Dict[str, Any]]] = None,
         allow_client_oracle_report: bool = True,
         allowed_source_dirs: Optional[Sequence[Path]] = None,
+        max_sync_tol_mm: float = 1.0e-4,
     ) -> Dict[str, Any]:
         """Commit a new version `vNNNN` iff EVERY part passes ExactOracle.
 
@@ -444,16 +445,18 @@ class ProjectRegistry:
                         else:
                             report = dict(verifier(dst_step))
 
+                eff_commit_tol = min(1.0e-2, max(1.0e-6, float(max_sync_tol_mm)))
                 stats = report.get("stats") if isinstance(report.get("stats"), dict) else {}
                 max_sync_raw = report.get("max_sync_err_mm", stats.get("max_sync_err_mm"))
                 max_sync_val = float(max_sync_raw) if max_sync_raw is not None else 0.0
                 passed = bool(report.get("oracle_passed", False))
                 reason = str(report.get("error") or "")
-                if passed and max_sync_raw is not None and (not math.isfinite(max_sync_val) or max_sync_val > 1e-6):
+                if passed and max_sync_raw is not None and (not math.isfinite(max_sync_val) or max_sync_val > eff_commit_tol):
                     passed = False
-                    reason = f"ProjectRegistry commit requires strict <= 1e-6 mm (got {max_sync_val:.6g} mm)"
+                    reason = f"ProjectRegistry commit requires <= {eff_commit_tol:g} mm (got {max_sync_val:.6g} mm)"
                 report["oracle_passed"] = passed
                 report["max_sync_err_mm"] = max_sync_val
+                report["strict_passed"] = bool(passed and math.isfinite(max_sync_val) and max_sync_val <= 1.0e-6)
                 audit_results[part_id] = report
 
                 if not passed:
