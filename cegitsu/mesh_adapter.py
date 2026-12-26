@@ -44,6 +44,13 @@ def validate_and_normalize_mesh(payload: Dict[str, Any]) -> Dict[str, Any]:
     if len(indices) % 3 != 0:
         raise ValueError(f"'indices' length ({len(indices)}) must be divisible by 3")
 
+    vertex_count = len(positions) // 3
+    for offset, index in enumerate(indices):
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < vertex_count:
+            raise ValueError(
+                f"indices[{offset}] = {index!r} must be an integer in [0, {vertex_count})"
+            )
+
     out = dict(payload)
     out.setdefault("format", MESH_FORMAT_TAG)
     if (
@@ -184,7 +191,8 @@ class MeshAdapter:
             raise FileNotFoundError(f"STEP file not found: {step_path}")
         digest = hashlib.sha256(step_path.read_bytes()).hexdigest()[:20]
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        gz_cache = self.cache_dir / f"{digest}.v1.json.gz"
+        # v1 entries may contain unchecked vertex references.
+        gz_cache = self.cache_dir / f"{digest}.v2.json.gz"
         if use_cache and gz_cache.is_file():
             return gz_cache.read_bytes()
 
