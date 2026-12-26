@@ -1077,7 +1077,7 @@ def _execute_single_worker_op(
 
     rep = sdk_run_recipe(
         {"steps": steps, "stop_on_error": True},
-        out_dir=out_path.parent if out_path is not None else REPO_ROOT,
+        out_dir=out_path.parent if out_path is not None else None,
         runs_dir=get_runs_dir(),
         tolerance_mode=tol_mode,
         sync_tol_mm=req_tol,
