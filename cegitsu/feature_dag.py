@@ -452,6 +452,7 @@ def execute_feature_dag(
 
     compiled_steps: List[Dict[str, Any]] = []
     dirty_stage_targets: Dict[str, Path] = {}
+    node_for_step: Dict[int, str] = {}
 
     for node in topo_nodes:
         nid = str(node["id"]).strip()
@@ -481,6 +482,7 @@ def execute_feature_dag(
         step_obj.pop("id", None)
         step_obj.pop("deps", None)
         step_obj["out"] = nid
+        node_for_step[len(compiled_steps)] = nid
         compiled_steps.append(step_obj)
 
         # Persist newly computed dirty node into content-addressed cache if it produces a B-Rep handle
@@ -527,20 +529,21 @@ def execute_feature_dag(
         raise_on_error=False,
     )
 
-    # Extract per-node results and finalize atomic cache entries for succeeded dirty nodes
-    step_by_handle: Dict[str, Dict[str, Any]] = {}
-    for sres in report.get("steps", []):
-        if isinstance(sres, dict) and sres.get("cmd") != "save_step":
-            h = str(sres.get("handle") or "").strip()
-            if h:
-                step_by_handle[h] = sres
+    # Inspection operations may return their input handle. Only the compiled
+    # operation index identifies the node and excludes internal cache I/O.
+    node_results: Dict[str, Dict[str, Any]] = {}
+    for position, result in enumerate(report.get("steps", [])):
+        if isinstance(result, dict):
+            nid = node_for_step.get(result.get("step_index", position))
+            if nid is not None:
+                node_results[nid] = result
 
     for nid, stage_step in dirty_stage_targets.items():
         ckey = node_cache_keys[nid]
         entry_dir = cache_dir / ckey
         final_step = entry_dir / "node.step"
         meta_file = entry_dir / "meta.json"
-        sres = step_by_handle.get(nid, {})
+        sres = node_results.get(nid, {})
         if report.get("ok") and stage_step.is_file() and sres.get("ok", False) and sres.get("oracle_passed", False):
             stage_step.replace(final_step)
             meta_obj = {
@@ -619,14 +622,14 @@ def execute_feature_dag(
     for n in topo_nodes:
         nid = str(n["id"]).strip()
         was_hit = nid not in dirty_nodes
-        sres = node_cached_meta.get(nid) if was_hit else step_by_handle.get(nid, {})
+        sres = node_cached_meta.get(nid) if was_hit else node_results.get(nid, {})
         msync = float((sres or {}).get("max_sync_err_mm", 0.0))
         worst_sync = max(worst_sync, msync)
         nr: Dict[str, Any] = {
             "id": nid,
             "cache_key": node_cache_keys[nid],
             "cache_hit": was_hit,
-            "executed": not was_hit,
+            "executed": nid in node_results,
             "ok": True if was_hit else bool((sres or {}).get("ok", False)),
             "oracle_passed": True if was_hit else bool((sres or {}).get("oracle_passed", False)),
             "max_sync_err_mm": msync,
@@ -641,7 +644,7 @@ def execute_feature_dag(
 
     report["dag_total_nodes"] = len(topo_nodes)
     report["dag_cache_hits"] = len(topo_nodes) - len(dirty_nodes)
-    report["dag_executed_nodes"] = len(dirty_nodes)
+    report["dag_executed_nodes"] = len(node_results)
     report["params"] = effective_params
     report["node_reports"] = node_reports
     report["max_sync_err_mm"] = max(worst_sync, float(report.get("oracle_summary", {}).get("worst_sync_err_mm") or 0.0))
