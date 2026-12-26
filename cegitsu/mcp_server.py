@@ -1994,7 +1994,7 @@ TOOL_HANDLERS = {
 }
 
 
-def _read_message(stdin_buf: Any) -> Tuple[Optional[Dict[str, Any]], str]:
+def _read_frame(stdin_buf: Any) -> Tuple[Optional[bytes], str]:
     while True:
         line = stdin_buf.readline()
         if not line:
@@ -2013,9 +2013,13 @@ def _read_message(stdin_buf: Any) -> Tuple[Optional[Dict[str, Any]], str]:
                 hk, hv = hline.decode("utf-8").split(":", 1)
                 headers[hk.strip().lower()] = hv.strip()
             length = int(headers["content-length"])
+            if length < 0:
+                raise ValueError("Negative Content-Length")
             payload = stdin_buf.read(length)
-            return json.loads(payload.decode("utf-8")), "lsp"
-        return json.loads(stripped.decode("utf-8")), "line"
+            if len(payload) != length:
+                raise ValueError("Truncated MCP frame")
+            return payload, "lsp"
+        return stripped, "line"
 
 
 def _write_message(stdout_buf: Any, msg: Dict[str, Any], framing: str) -> None:
@@ -2028,10 +2032,22 @@ def _write_message(stdout_buf: Any, msg: Dict[str, Any], framing: str) -> None:
     stdout_buf.flush()
 
 
-def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _rpc_error(req_id: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(req, dict) or req.get("jsonrpc", "2.0") != "2.0":
+        return _rpc_error(None, -32600, "Invalid Request")
     req_id = req.get("id")
-    method = req.get("method", "")
-    params = req.get("params") or {}
+    if isinstance(req_id, bool) or not isinstance(req_id, (str, int, float, type(None))):
+        return _rpc_error(None, -32600, "Invalid Request")
+    method = req.get("method")
+    if not isinstance(method, str) or not method:
+        return _rpc_error(req_id, -32600, "Invalid Request")
+    params = req.get("params", {})
+    if not isinstance(params, dict):
+        return _rpc_error(req_id, -32602, "Invalid params")
 
     if method.startswith("notifications/"):
         return None
@@ -2055,8 +2071,10 @@ def handle_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
 
     if method == "tools/call":
-        name = params.get("name", "")
-        arguments = params.get("arguments") or {}
+        name = params.get("name")
+        arguments = params.get("arguments", {})
+        if not isinstance(name, str) or not name or not isinstance(arguments, dict):
+            return _rpc_error(req_id, -32602, "Invalid params")
         handler = TOOL_HANDLERS.get(name)
         if handler is None:
             return {
@@ -2231,12 +2249,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     stdout_buf = sys.stdout.buffer
     while True:
         try:
-            msg, framing = _read_message(stdin_buf)
+            payload, framing = _read_frame(stdin_buf)
         except Exception as exc:
             sys.stderr.write(f"MCP framing error: {exc}\n")
             return 1
-        if msg is None:
+        if payload is None:
             return 0
+        try:
+            msg = json.loads(payload.decode("utf-8"))
+        except (ValueError, RecursionError):
+            _write_message(stdout_buf, _rpc_error(None, -32700, "Parse error"), framing)
+            continue
         resp = handle_rpc(msg)
         if resp is not None:
             _write_message(stdout_buf, resp, framing)
