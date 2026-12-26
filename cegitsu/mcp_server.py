@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from contextvars import ContextVar
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -242,21 +243,21 @@ class CegitsuRunner:
     """Dispatches Cegitsu native kernel CLI commands locally."""
 
     def __init__(self) -> None:
-        self._active_tol_flags: List[str] = []
+        self._active_tol_flags: ContextVar[Tuple[str, ...]] = ContextVar("tolerance_flags", default=())
 
     @contextlib.contextmanager
     def tolerance_scope(self, tolerance_mode: str, sync_tol_mm: float):
-        prev = self._active_tol_flags
-        self._active_tol_flags = [
+        flags = (
             "--tolerance-mode",
             tolerance_mode,
             "--sync-tol-mm",
             f"{sync_tol_mm:.17g}",
-        ]
+        )
+        token = self._active_tol_flags.set(flags)
         try:
             yield
         finally:
-            self._active_tol_flags = prev
+            self._active_tol_flags.reset(token)
 
     def _substitute_placeholders(
         self,
@@ -287,7 +288,7 @@ class CegitsuRunner:
         in_files: Dict[str, Path],
         out_files: Dict[str, Path],
     ) -> Tuple[int, Optional[Dict[str, Any]], str]:
-        effective_args = [*self._active_tol_flags, *args] if self._active_tol_flags else list(args)
+        effective_args = [*self._active_tol_flags.get(), *args]
         local_bin = resolve_active_local_bin()
         for key, local_path in in_files.items():
             if not local_path.is_file():
