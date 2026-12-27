@@ -1,12 +1,13 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.2`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.3`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
 Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 mm` everyday default; configurable 5-tier `sync_tol_mm` in `[1e-6, 1e-2] mm` with `measured` `max_sync_err_mm`, `tolerance_tier`, `recommended_band`, and `strict_passed` provenance) and a single-use `ExactCertificate`. Topological invariants (closed 2-manifold, Euler-Poincaré, no self-intersection) are never relaxed.
 
 - **Global Cavity Boolean Self-Trimming & Structured Cusp Diagnostics (`v0.2.2`)**: `step_shell` handles colliding non-adjacent holes, coaxial stepped counterbores, and thin seal lips via coaxial planar D-split cavity Boolean self-trimming (`2.16e-8 mm` sync precision, OCCT `BRepCheck` valid), `$C^1$` knot-preserving freeform BSpline offsets, and structured `INV_SHELL_CURVATURE_CUSP` diagnostics reporting exact `face #<id>` and `min_curvature_radius_mm < |thickness_mm|`. Standalone `cegitsu selftest-phase8-step3` and `selftest-phase8-step4` also run self-contained with zero external fixture files.
+- **Topological Planar Loop Continuity, Parallel Viewer Meshing & Anti-Abuse Provenance (`v0.2.3`)**: Planar face loading anchors 2D trim rings at shared topological `VERTEX_POINT`s with affine-invariant B-spline point projection and true `$C^0$` tangent-angle corner bracketing. All CLI subcommands surface full `StepLoadReport::error` diagnostics, and `cegitsu export-viewer-mesh` combines `cpu_parallel_for` multi-threaded tessellation, buffered parallel numeric serialization, and post-audit 3D-metric (`1`–`15 µm`) UV trim decimation (`1,331`-face `Body.step` meshed in `1.39 s`, `282,214` triangles, `0` empty faces) while stamping explicit `healed` and `sync_tol_mm` provenance (`--heal-ssi` opt-in for viewer export; full `ExactOracle` certification unchanged across all modeling/worker gates).
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
@@ -88,7 +89,7 @@ Available HTTP endpoints:
 cegitsu export-viewer-mesh --in part.step --out mesh.json
 ```
 
-Outputs `"format": "cegis-viewer-mesh-v1"` containing `positions`, `normals`, `indices`, `faces` (with `semantic_tags`), `edges`, `bbox_min`, and `bbox_max` in `mm` / `deg`, compatible with [`p3cad`](https://github.com/tokiryo/p3cad).
+Outputs `"format": "cegis-viewer-mesh-v1"` containing `"healed"` and `"sync_tol_mm"` provenance alongside `positions`, `normals`, `indices`, `faces` (with `semantic_tags`), `edges`, `bbox_min`, and `bbox_max` in `mm` / `deg` (with optional `--heal-ssi`), compatible with [`p3cad`](https://github.com/tokiryo/p3cad).
 
 ## 32 MCP Tools Overview
 
