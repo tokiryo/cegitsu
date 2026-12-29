@@ -483,7 +483,11 @@ def execute_feature_dag(
         if not raw_op:
             raise FeatureDagError(f"DAG node '{nid}' is missing 'op' (or 'cmd')")
         op_low = raw_op.lower()
-        if op_low in {"union", "difference", "intersect", "intersection", "diff", "sub"} and not step_obj.get("cmd"):
+        if op_low.replace("-", "_") in {"tube", "step_tube", "sweep_tube"}:
+            step_obj["cmd"] = "tube"
+            if step_obj.get("spec_path"):
+                step_obj["spec_path"] = str(resolve_path_fn(step_obj["spec_path"], dag_base_dir))
+        elif op_low in {"union", "difference", "intersect", "intersection", "diff", "sub"} and not step_obj.get("cmd"):
             step_obj["cmd"] = "boolean"
             step_obj["op"] = op_low
         elif "cmd" not in step_obj:

@@ -25,7 +25,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.stdout.write(
             "Cegitsu — Certified Exact B-Rep CAD Kernel & Semantic/Constraint MCP Engine\n\n"
             "Usage:\n"
-            "  cegitsu mcp [--http --host 127.0.0.1 --port 8983]   Start 32-tool MCP server (stdio default)\n"
+            "  cegitsu mcp [--http --host 127.0.0.1 --port 8983]   Start 33-tool MCP server (stdio default)\n"
             "  cegitsu install [--force]                           Download & verify precompiled native binary\n"
             "  cegitsu which                                       Print path to active native binary\n"
             "  cegitsu version                                     Print version and platform JSON\n"

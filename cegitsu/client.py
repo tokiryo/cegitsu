@@ -310,8 +310,23 @@ class CegisWorker:
             )
         return resp
 
-    def inspect(self, handle: str, *, check: Optional[bool] = None) -> Dict[str, Any]:
-        return self.request("inspect", {"handle": handle}, check=check)
+    def inspect(
+        self, handle: str, *,
+        bbox: Optional[Sequence[float]] = None,
+        surface_kinds: Optional[Union[str, Sequence[str]]] = None,
+        min_area_mm2: Optional[float] = None,
+        max_area_mm2: Optional[float] = None,
+        face_ids: Optional[Sequence[int]] = None,
+        max_faces: Optional[int] = None,
+        include_edges: Optional[bool] = None,
+        check: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        params = {
+            "handle": handle, "bbox": bbox, "surface_kinds": surface_kinds,
+            "min_area_mm2": min_area_mm2, "max_area_mm2": max_area_mm2,
+            "face_ids": face_ids, "max_faces": max_faces, "include_edges": include_edges,
+        }
+        return self.request("inspect", params, check=check)
 
     def ray_probe(
         self,
@@ -338,28 +353,29 @@ class CegisWorker:
         handle: str,
         *,
         axis: str = "X",
-        coord_mm: float = 0.0,
+        coord_mm: Optional[float] = None,
+        coords_mm: Optional[Sequence[float]] = None,
+        svg_out_path: Optional[Union[str, Path]] = None,
         path: Optional[Union[str, Path]] = None,
         check: Optional[bool] = None,
     ) -> Dict[str, Any]:
+        if path is not None and svg_out_path is not None:
+            raise ValueError("Specify only one of path and svg_out_path")
+        path = path if path is not None else svg_out_path
+        if (coord_mm is None) == (coords_mm is None):
+            raise ValueError("Specify exactly one of coord_mm or coords_mm")
+        params: Dict[str, Any] = {"handle": handle, "axis": axis, "coord_mm": coord_mm, "coords_mm": coords_mm}
         local_out: Optional[Path] = None
         remote_out: Optional[str] = None
         if path is not None:
             local_out = resolve_local_path(path)
             remote_out = self._allocate_remote_out(local_out)
-        resp = self.request(
-            "slice_svg",
-            {
-                "handle": handle,
-                "axis": str(axis).upper(),
-                "coord_mm": float(coord_mm),
-                "path": remote_out,
-            },
-            check=False,
-        )
+            params["path"] = remote_out
+        resp = self.request("slice_svg", params, check=False)
         if resp.get("ok") and local_out is not None and remote_out is not None:
             self._pull_remote_out(remote_out, local_out)
-            resp["svg_path"] = str(local_out)
+            target = resp["sections"][0] if "sections" in resp else resp
+            target["svg_path"] = str(local_out)
         should_check = self.raise_on_error if check is None else check
         if should_check and not resp.get("ok", False):
             raise CegisWorkerError(f"slice_svg failed: {resp.get('error', 'unknown')}", response=resp)
@@ -701,6 +717,8 @@ class CegisWorker:
         *,
         min_gap_mm: float = 1e-6,
         max_gap_mm: float = 0.15,
+        include_clear: Optional[bool] = None,
+        query_pairs: Optional[Sequence[Union[Sequence[str], Dict[str, str]]]] = None,
         check: Optional[bool] = None,
     ) -> Dict[str, Any]:
         staged_parts: Optional[List[Any]] = None
@@ -725,6 +743,8 @@ class CegisWorker:
             "audit_assembly",
             {
                 "parts": staged_parts,
+                "include_clear": include_clear,
+                "query_pairs": query_pairs,
                 "min_gap_mm": float(min_gap_mm),
                 "max_gap_mm": float(max_gap_mm),
             },
@@ -946,6 +966,27 @@ class CegisWorker:
                 response=resp,
             )
         return resp
+
+    def tube(
+        self, points: Optional[Sequence[Sequence[float]]] = None, *,
+        radius_mm: Optional[float] = None, inner_radius_mm: float = 0,
+        bend_radius_mm: float = 0, corner_radii_mm: Optional[Sequence[Optional[float]]] = None,
+        closed: bool = False, check_self_intersection: bool = True,
+        helix: Optional[Dict[str, Any]] = None, feature_tag: Optional[str] = None,
+        spec: Optional[Union[Dict[str, Any], str]] = None, spec_path: Optional[Union[str, Path]] = None,
+        out: Optional[str] = None, check: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"out": out, "feature_tag": feature_tag}
+        if spec_path is not None:
+            params["spec_path"] = self._stage_upload(resolve_local_path(spec_path))
+        elif spec is not None:
+            params["spec"] = spec
+        else:
+            params.update(points=points, helix=helix, radius_mm=radius_mm,
+                          inner_radius_mm=inner_radius_mm, bend_radius_mm=bend_radius_mm,
+                          corner_radii_mm=corner_radii_mm, closed=closed,
+                          check_self_intersection=check_self_intersection)
+        return self.request("tube", params, check=check)
 
     def loft(
         self,
@@ -1310,7 +1351,7 @@ def _execute_recipe_cli(
                 ck = _first_present_key(step, ("cutter_path", "cutter_step_path", "sheet_path"))
                 if ck:
                     step["cutter_path"] = str(resolve_local_path(step[ck], base_dir=recipe_base_dir))
-            elif scmd in ("loft", "loft_sections", "step_loft"):
+            elif scmd in ("tube", "step_tube", "sweep_tube", "loft", "loft_sections", "step_loft"):
                 sk = _first_present_key(step, ("spec_path", "loft_path"))
                 if sk:
                     step["spec_path"] = str(resolve_local_path(step[sk], base_dir=recipe_base_dir))

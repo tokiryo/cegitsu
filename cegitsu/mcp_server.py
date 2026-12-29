@@ -313,11 +313,64 @@ def _format_vec3(v: Any, name: str) -> str:
     return f"{float(v[0])},{float(v[1])},{float(v[2])}"
 
 
+def _probe_number(value: Any, name: str) -> float:
+    if type(value) not in (int, float) or not -sys.float_info.max <= value <= sys.float_info.max:
+        raise ValueError(f"{name} requires finite numbers")
+    return float(value)
+
+
+def _probe_list(value: Any, name: str) -> List[Any]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{name} requires a non-empty array")
+    return value
+
+
+def _probe_bool(args: Dict[str, Any], name: str, default: bool) -> bool:
+    value = args.get(name, default)
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be boolean")
+    return value
+
+
 def tool_inspect_brep(args: Dict[str, Any]) -> Dict[str, Any]:
+    args = {k: v for k, v in args.items() if v is not None}
+    if not args.get("step_path"):
+        raise ValueError("step_path is required")
     in_path = resolve_local_path(args["step_path"])
     cli_args = ["--in", "@IN:in"]
-    if not args.get("heal_ssi", True):
+    if not _probe_bool(args, "heal_ssi", True):
         cli_args.append("--no-heal-ssi")
+    if not _probe_bool(args, "include_edges", False):
+        cli_args.append("--no-edges")
+    if "bbox" in args:
+        box = [_probe_number(x, "bbox") for x in _probe_list(args["bbox"], "bbox")]
+        if len(box) != 6 or any(lo > hi for lo, hi in zip(box[:3], box[3:])):
+            raise ValueError("bbox requires [xmin,ymin,zmin,xmax,ymax,zmax] in ascending axis order")
+        cli_args.extend(["--bbox", ",".join(map(str, box))])
+    if "surface_kinds" in args:
+        kinds = args["surface_kinds"]
+        kinds = [kinds] if isinstance(kinds, str) else _probe_list(kinds, "surface_kinds")
+        if any(not isinstance(k, str) or not k.strip() or "," in k or k.startswith("--") for k in kinds):
+            raise ValueError("surface_kinds requires non-empty surface names")
+        cli_args.extend(["--surface-kinds", ",".join(kinds)])
+    for key, flag in (("min_area_mm2", "--min-area"), ("max_area_mm2", "--max-area")):
+        if key in args:
+            area = _probe_number(args[key], key)
+            if area < 0:
+                raise ValueError(f"{key} must be non-negative")
+            cli_args.extend([flag, str(area)])
+    if args.get("min_area_mm2", 0) > args.get("max_area_mm2", math.inf):
+        raise ValueError("min_area_mm2 exceeds max_area_mm2")
+    if "face_ids" in args:
+        ids = _probe_list(args["face_ids"], "face_ids")
+        if any(type(i) is not int or not 0 <= i <= 2147483647 for i in ids):
+            raise ValueError("face_ids requires non-negative 32-bit integers")
+        cli_args.extend(["--face-ids", ",".join(map(str, ids))])
+    if "max_faces" in args:
+        limit = args["max_faces"]
+        if type(limit) is not int or not 1 <= limit <= 2147483647:
+            raise ValueError("max_faces requires a positive 32-bit integer")
+        cli_args.extend(["--max-faces", str(limit)])
     rc, parsed, detail = RUNNER.run_cli("inspect-step", cli_args, {"in": in_path}, {})
     if parsed is None:
         raise RuntimeError(f"inspect-step failed (rc={rc}): {detail}")
@@ -340,17 +393,34 @@ def tool_ray_probe(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def tool_slice_svg(args: Dict[str, Any]) -> Dict[str, Any]:
+    args = {k: v for k, v in args.items() if v is not None}
+    if not args.get("step_path"):
+        raise ValueError("step_path is required")
     in_path = resolve_local_path(args["step_path"])
-    svg_out = resolve_local_path(args["svg_out_path"])
-    axis = str(args.get("axis", "X")).upper()
-    coord = float(args.get("coord_mm", 0.0))
-    cli_args = ["--in", "@IN:in", "--axis", axis, "--coord", str(coord), "--out", "@OUT:svg"]
-    if not args.get("heal_ssi", True):
+    axis = str(args.get("axis", "X")).strip().upper()
+    if axis not in ("X", "Y", "Z"):
+        raise ValueError("axis must be X, Y or Z")
+    if ("coord_mm" in args) == ("coords_mm" in args):
+        raise ValueError("Specify exactly one of coord_mm or coords_mm")
+    multi = "coords_mm" in args
+    coords = _probe_list(args["coords_mm"], "coords_mm") if multi else [args["coord_mm"]]
+    values = [_probe_number(x, "coords_mm" if multi else "coord_mm") for x in coords]
+    cli_args = ["--in", "@IN:in", "--axis", axis, "--coords" if multi else "--coord", ",".join(map(str, values))]
+    outputs: Dict[str, Path] = {}
+    if "svg_out_path" in args:
+        path = args["svg_out_path"]
+        if len(values) != 1 or not isinstance(path, str) or not path.strip():
+            raise ValueError("svg_out_path requires a non-empty path and a single plane")
+        outputs["svg"] = resolve_local_path(path)
+        cli_args.extend(["--out", "@OUT:svg"])
+    if not _probe_bool(args, "heal_ssi", True):
         cli_args.append("--no-heal-ssi")
-    rc, parsed, detail = RUNNER.run_cli("slice-svg", cli_args, {"in": in_path}, {"svg": svg_out})
+    rc, parsed, detail = RUNNER.run_cli("slice-svg", cli_args, {"in": in_path}, outputs)
     if parsed is None:
         raise RuntimeError(f"slice-svg failed (rc={rc}): {detail}")
-    parsed["svg_path"] = str(svg_out)
+    if outputs:
+        target = parsed["sections"][0] if multi else parsed
+        target["svg_path"] = str(outputs["svg"])
     return parsed
 
 
@@ -781,6 +851,7 @@ def tool_mass_props(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def tool_audit_assembly(args: Dict[str, Any]) -> Dict[str, Any]:
+    args = {k: v for k, v in args.items() if v is not None}
     raw_parts = args.get("parts")
     if not isinstance(raw_parts, list) or not raw_parts:
         raise ValueError("'parts' must be a non-empty list of STEP paths or {'part_id', 'step_path'} objects")
@@ -801,6 +872,20 @@ def tool_audit_assembly(args: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"Invalid part entry at index {idx}: {item!r}")
         in_files[key] = lp
         cli_args.extend(["--part", f"{pid}=@IN:{key}"])
+        if isinstance(item, dict):
+            placement = {k: item[k] for k in ("translate_mm", "density_g_cm3") if item.get(k) is not None}
+            if placement:
+                cli_args.extend(["--part-options", json.dumps(placement, allow_nan=False)])
+
+    if args.get("include_clear") is not None:
+        cli_args.append("--include-clear" if _probe_bool(args, "include_clear", False) else "--no-include-clear")
+    for pair in args.get("query_pairs") or []:
+        if isinstance(pair, dict):
+            pair = [pair.get("part_a"), pair.get("part_b")]
+        if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(not isinstance(x, str) or not x or ":" in x for x in pair)):
+            raise ValueError("query_pairs requires pairs of part IDs without ':'")
+        cli_args.extend(["--query-pair", ":".join(pair)])
 
     cli_args.extend(["--min-gap", str(float(args.get("min_gap_mm", 1e-6)))])
     cli_args.extend(["--max-gap", str(float(args.get("max_gap_mm", 0.15)))])
@@ -957,6 +1042,29 @@ def tool_step_split_body(args: Dict[str, Any]) -> Dict[str, Any]:
     if "neg" in out_files:
         parsed["out_neg_step_path"] = str(out_files["neg"])
     return parsed
+
+
+def tool_step_tube(args: Dict[str, Any]) -> Dict[str, Any]:
+    args = {k: v for k, v in args.items() if v is not None}
+    outputs = {"out": resolve_local_path(args["out_step_path"])}
+    flags = ["--spec", "@IN:spec", "--out", "@OUT:out"]
+    if args.get("stl_out_path"):
+        outputs["stl"] = resolve_local_path(args["stl_out_path"])
+        flags.extend(["--stl-out", "@OUT:stl"])
+    with tempfile.TemporaryDirectory(prefix="cegitsu_tube_") as tmp:
+        if args.get("spec_path"):
+            path = resolve_local_path(args["spec_path"])
+        else:
+            spec = args.get("spec") or args
+            path = Path(tmp) / "tube.json"
+            path.write_text(spec if isinstance(spec, str) else json.dumps(spec, allow_nan=False), encoding="utf-8")
+        rc, result, detail = RUNNER.run_cli("step-tube", flags, {"spec": path}, outputs)
+        if result is None:
+            raise RuntimeError(f"step-tube failed (rc={rc}): {detail}")
+        result["out_step_path"] = str(outputs["out"])
+        if "stl" in outputs:
+            result["stl_out_path"] = str(outputs["stl"])
+        return result
 
 
 def tool_step_loft(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1303,44 +1411,75 @@ def tool_run_feature_dag(args: Dict[str, Any]) -> Dict[str, Any]:
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "inspect_brep",
-        "description": "Audit a STEP B-Rep via ExactOracle (<= 1e-6 mm) and return structured Face/Edge IDs, surface kinds, normals, semantic tags, areas, and edge dihedral angles.",
+        "description": (
+            "Measure STEP dimensions and structure in milliseconds on small parts. Get per-face 3D BBox "
+            "(aabb_min/aabb_max), cylindrical hole, pin, boss and fillet radius_mm and axis_origin/axis_dir, "
+            "outward_normal, area_mm2, global BBox, volume and ExactOracle validity. Filter faces by spatial ROI "
+            "bbox, surface_kinds, face_ids and min_area_mm2/max_area_mm2, then limit with max_faces. "
+            "include_edges=false keeps results compact. Try heal_ssi=false for fast read-only measurement "
+            "(<0.5 s possible on large external STEP assemblies). Exact 1:1 face_id/edge_id match with the "
+            "3D viewer (export-viewer-mesh). No CadQuery/OCP needed."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "step_path": {"type": "string", "description": "Path to input AP214/AP242 STEP file."},
-                "heal_ssi": {"type": "boolean", "default": True},
+                "step_path": {"type": "string", "description": "Input AP214/AP242 STEP file."},
+                "bbox": {"type": "array", "items": {"type": "number"}, "minItems": 6, "maxItems": 6,
+                         "description": "Keep faces intersecting [xmin,ymin,zmin,xmax,ymax,zmax] mm by AABB. Audit and stats always cover the full model."},
+                "surface_kinds": {"oneOf": [{"type": "string"}, {"type": "array", "minItems": 1, "items": {"type": "string"}}],
+                                  "description": "Case-insensitive surface names such as plane, cylinder, cone, sphere, torus, bspline, revolution, extrusion or offset."},
+                "min_area_mm2": {"type": "number", "minimum": 0, "description": "Inclusive minimum face area in mm²."},
+                "max_area_mm2": {"type": "number", "minimum": 0, "description": "Inclusive maximum face area in mm²."},
+                "face_ids": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0},
+                             "description": "Keep these viewer face IDs."},
+                "max_faces": {"type": "integer", "minimum": 1, "description": "Limit faces in ascending ID order. See total_matching_faces and truncated."},
+                "include_edges": {"type": "boolean", "default": False, "description": "Include adjacent edges with dihedral angles and convexity."},
+                "heal_ssi": {"type": "boolean", "default": True, "description": "Disable intersection healing to measure the original STEP geometry."},
             },
             "required": ["step_path"],
         },
     },
     {
         "name": "ray_probe",
-        "description": "Cast a 3D ray through a STEP B-Rep with exact 3x3 Newton carrier polishing (<= 1e-9 mm), returning sorted face hits, normals, and paired wall thickness segments.",
+        "description": (
+            "Measure exact 3D point-to-surface distance along any ray, with entry/exit face_id (1:1 with viewer "
+            "face_id), outward normal and paired wall_segments reporting thickness_mm. No external Python CAD "
+            "libraries needed. Use heal_ssi=false for fast read-only probing."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "step_path": {"type": "string"},
-                "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-                "direction": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-                "both_ways": {"type": "boolean", "default": False},
-                "heal_ssi": {"type": "boolean", "default": True},
+                "step_path": {"type": "string", "description": "Input STEP part or assembly."},
+                "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                           "description": "Ray origin [x,y,z] in mm."},
+                "direction": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                              "description": "Nonzero ray direction [dx,dy,dz]."},
+                "both_ways": {"type": "boolean", "default": False, "description": "Also probe the opposite direction."},
+                "heal_ssi": {"type": "boolean", "default": True, "description": "Heal surface intersections before probing."},
             },
             "required": ["step_path", "origin", "direction"],
         },
     },
     {
         "name": "slice_svg",
-        "description": "Cut an axis-aligned planar cross-section (X/Y/Z) through a STEP B-Rep, polish curved intersections to exact carriers, and output a 2D SVG with data-face-id and data-edge-id annotations.",
+        "description": (
+            "Fast X/Y/Z cross-section metrology on one plane (coord_mm) or several (coords_mm). Get structured "
+            "JSON with closed 2D loops, exact polygon bbox_2d, width_mm, height_mm, area_mm2, perimeter_mm, "
+            "is_hole, net_area_mm2 and intersecting face_ids (1:1 with viewer face_id). Curved sections use "
+            "surface-refined polygon samples. Omit svg_out_path for numeric JSON with no SVG disk write."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "step_path": {"type": "string"},
-                "axis": {"type": "string", "enum": ["X", "Y", "Z"], "default": "X"},
-                "coord_mm": {"type": "number", "default": 0.0},
-                "svg_out_path": {"type": "string"},
-                "heal_ssi": {"type": "boolean", "default": True},
+                "step_path": {"type": "string", "description": "Input STEP part or assembly."},
+                "axis": {"type": "string", "enum": ["X", "Y", "Z"], "default": "X", "description": "Axis normal to each section plane."},
+                "coord_mm": {"type": "number", "description": "Single plane coordinate in mm. Supply this or coords_mm."},
+                "coords_mm": {"type": "array", "items": {"type": "number"}, "minItems": 1,
+                              "description": "Plane coordinates in mm. Sections follow input order and share one audit."},
+                "svg_out_path": {"type": "string", "description": "Optional annotated SVG output path for one plane only."},
+                "heal_ssi": {"type": "boolean", "default": True, "description": "Heal surface intersections before sectioning."},
             },
-            "required": ["step_path", "axis", "coord_mm", "svg_out_path"],
+            "required": ["step_path"],
         },
     },
     {
@@ -1624,7 +1763,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "audit_assembly",
-        "description": "Batch multi-part assembly audit across part_id-tagged STEP solids: AABB broadphase pruning, Danger-Band sliver gap detection (1e-6 < gap <= 0.15 mm), exact interference_volume_mm3, minimum distance, and status classification (CLEAR / TOUCHING / DANGER_BAND / INTERFERENCE).",
+        "description": "Audit translated STEP parts and roll up mass and bounds. Return closest_non_touching_pair, witness coordinates and zero-based viewer face IDs. Clear AABB pairs default to omitted above 12 parts. Use query_pairs to force individual distances. Includes AABB broadphase pruning, Danger-Band sliver gap detection (1e-6 < gap <= 0.15 mm), exact interference_volume_mm3, minimum distance, and status classification (CLEAR / TOUCHING / DANGER_BAND / INTERFERENCE).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1636,6 +1775,8 @@ TOOLS: List[Dict[str, Any]] = [
                             {
                                 "type": "object",
                                 "properties": {
+                                    "translate_mm": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                                    "density_g_cm3": {"type": "number", "minimum": 0},
                                     "part_id": {"type": "string"},
                                     "step_path": {"type": "string"},
                                 },
@@ -1644,6 +1785,11 @@ TOOLS: List[Dict[str, Any]] = [
                         ]
                     },
                 },
+                "include_clear": {"type": "boolean"},
+                "query_pairs": {"type": "array", "items": {"oneOf": [
+                    {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
+                    {"type": "object", "properties": {"part_a": {"type": "string"}, "part_b": {"type": "string"}},
+                     "required": ["part_a", "part_b"]}]}},
                 "min_gap_mm": {"type": "number", "default": 1e-6},
                 "max_gap_mm": {"type": "number", "default": 0.15},
                 "heal_ssi": {"type": "boolean", "default": True},
@@ -1734,6 +1880,30 @@ TOOLS: List[Dict[str, Any]] = [
                 "heal_ssi": {"type": "boolean", "default": True},
             },
             "required": ["in_step_path"],
+        },
+    },
+    {
+        "name": "step_tube",
+        "description": "Sweep a solid or hollow circular tube along rounded 3D points or a biarc approximation of a helical spring. Specify radius_mm and either points or helix, or supply a complete spec. Bends must exceed the outer radius. Returns certified STEP, centerline length and volume.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "out_step_path": {"type": "string"}, "stl_out_path": {"type": "string"},
+                "spec_path": {"type": "string"}, "spec": {"type": "object"},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}},
+                "radius_mm": {"type": "number"}, "inner_radius_mm": {"type": "number"},
+                "bend_radius_mm": {"type": "number"},
+                "corner_radii_mm": {"type": "array", "items": {"type": "number"}, "description": "Optional per-vertex bend radii in mm (0 for straight/collinear vertices)."},
+                "closed": {"type": "boolean"}, "feature_tag": {"type": "string"},
+                "check_self_intersection": {"type": "boolean", "default": True},
+                "helix": {"type": "object", "properties": {
+                    "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "axis": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                    "coil_radius_mm": {"type": "number"}, "pitch_mm": {"type": "number"}, "turns": {"type": "number"},
+                    "left_handed": {"type": "boolean"}, "segments_per_turn": {"type": "integer", "minimum": 8, "default": 16}
+                }, "required": ["coil_radius_mm", "pitch_mm", "turns"]},
+            },
+            "required": ["out_step_path"],
         },
     },
     {
@@ -1878,25 +2048,30 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "diagnose_brep",
-        "description": "Millisecond structured CAD diagnostics: semantic tag inventory, per-tag inward-ray wall thickness & thin-wall deficit vectors, pairwise tag-resolved clearance/interference & recommended escape shift vectors, and analytical + certified max feasible fillet radius.",
+        "description": (
+            "Works directly on untagged external STEP files and tagged STEP models. No semantic tags or "
+            "CadQuery/OCP required. Measure inward-ray wall thickness and thin-wall deficit vectors, pairwise "
+            "clearance/interference and recommended escape shift vectors against companion targets STEP parts, "
+            "and analytical and certified maximum feasible fillet radius."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "step_path": {"type": "string"},
+                "step_path": {"type": "string", "description": "Untagged or tagged STEP part to diagnose."},
                 "targets": {
                     "type": "array",
                     "items": {"oneOf": [{"type": "string"}, {"type": "object"}]},
                     "description": "Optional companion/keepout STEP bodies for pairwise clearance & interference diagnosis.",
                 },
-                "check_wall_thickness": {"type": "boolean", "default": True},
-                "min_wall_mm": {"type": "number", "default": 0.8},
+                "check_wall_thickness": {"type": "boolean", "default": True, "description": "Cast inward rays from selected faces."},
+                "min_wall_mm": {"type": "number", "default": 0.8, "description": "Thickness threshold for wall deficit vectors in mm."},
                 "wall_select": {"description": "Optional face selector filtering wall-thickness probes."},
-                "min_clearance_mm": {"type": "number", "default": 0.25},
-                "check_fillet_feasibility": {"type": "boolean", "default": True},
+                "min_clearance_mm": {"type": "number", "default": 0.25, "description": "Required clearance to targets in mm."},
+                "check_fillet_feasibility": {"type": "boolean", "default": True, "description": "Estimate feasible radii for selected edges."},
                 "fillet_select": {"description": "Optional edge selector filtering fillet feasibility analysis."},
                 "probe_fillet_max_r_mm": {"type": "number", "default": 0.0, "description": "When > 0, runs in-memory certified binary-search probe up to this radius."},
-                "probe_fillet_min_r_mm": {"type": "number", "default": 0.05},
-                "heal_ssi": {"type": "boolean", "default": True},
+                "probe_fillet_min_r_mm": {"type": "number", "default": 0.05, "description": "Lower bound for certified radius search in mm."},
+                "heal_ssi": {"type": "boolean", "default": True, "description": "Heal surface intersections before diagnostics."},
             },
             "required": ["step_path"],
         },
@@ -1983,6 +2158,7 @@ TOOL_HANDLERS = {
     "step_offset_sheet": tool_step_offset_sheet,
     "step_thicken": tool_step_thicken,
     "step_split_body": tool_step_split_body,
+    "step_tube": tool_step_tube,
     "step_loft": tool_step_loft,
     "step_patch": tool_step_patch,
     "tag_entities": tool_tag_entities,

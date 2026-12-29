@@ -1,6 +1,6 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.3`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.4`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
@@ -8,10 +8,15 @@ Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 m
 
 - **Global Cavity Boolean Self-Trimming & Structured Cusp Diagnostics (`v0.2.2`)**: `step_shell` handles colliding non-adjacent holes, coaxial stepped counterbores, and thin seal lips via coaxial planar D-split cavity Boolean self-trimming (`2.16e-8 mm` sync precision, OCCT `BRepCheck` valid), `$C^1$` knot-preserving freeform BSpline offsets, and structured `INV_SHELL_CURVATURE_CUSP` diagnostics reporting exact `face #<id>` and `min_curvature_radius_mm < |thickness_mm|`. Standalone `cegitsu selftest-phase8-step3` and `selftest-phase8-step4` also run self-contained with zero external fixture files.
 - **Topological Planar Loop Continuity, Parallel Viewer Meshing & Anti-Abuse Provenance (`v0.2.3`)**: Planar face loading anchors 2D trim rings at shared topological `VERTEX_POINT`s with affine-invariant B-spline point projection and true `$C^0$` tangent-angle corner bracketing. All CLI subcommands surface full `StepLoadReport::error` diagnostics, and `cegitsu export-viewer-mesh` combines `cpu_parallel_for` multi-threaded tessellation, buffered parallel numeric serialization, and post-audit 3D-metric (`1`–`15 µm`) UV trim decimation (`1,331`-face `Body.step` meshed in `1.39 s`, `282,214` triangles, `0` empty faces) while stamping explicit `healed` and `sync_tol_mm` provenance (`--heal-ssi` opt-in for viewer export; full `ExactOracle` certification unchanged across all modeling/worker gates).
+- **Spatial ROI Metrology, Cross-Face Section Loops, Assembly Witnesses & Analytic `step_tube` (`v0.2.4`)**:
+  - `inspect_brep` supports 3D AABB spatial ROI filtering (`bbox`), `surface_kinds`, `min_area_mm2` / `max_area_mm2`, `face_ids`, `max_faces` (`total_matching_faces`, `truncated`), and compact `include_edges=false` default while always auditing global `ExactOracle` invariants and `stats` across the full unfiltered model (1:1 0-based `face_id` / `edge_id` match with `export-viewer-mesh`).
+  - `slice_svg` makes `svg_out_path` optional, supports single-audit multi-plane `coords_mm`, and welds cross-face section segments into closed 2D `loops` reporting `bbox_2d`, `width_mm`, `height_mm`, `area_mm2`, `perimeter_mm`, `centroid_2d`, `is_hole`, `parent_loop_id`, `net_area_mm2`, and `face_ids`.
+  - `audit_assembly` prioritizes zero-gap `TOUCHING` over `DANGER_BAND`, returns exact 3D witness coordinates (`closest_point_a`, `closest_point_b`, `midpoint_mm`, 0-based `face_id_a` / `face_id_b`) and `closest_non_touching_pair`, prunes clear AABB pairs above 12 parts (`include_clear`, `query_pairs`), and supports in-memory `translate_mm` and `density_g_cm3` mass/bounds rollup (`total_volume_mm3`, `total_mass_g`, `assembly_bbox_min`, `assembly_bbox_max`).
+  - New 33rd MCP tool `step_tube` (`cegitsu step-tube`, Feature DAG `op: "tube"`) sweeps solid or hollow (`inner_radius_mm`) circular tubes along rounded 3D polylines (`bend_radius_mm`, `corner_radii_mm`, `closed`) and $G^1$ 3D biarc helical springs (`helix`) using exact analytic `Cylinder` / `Torus` / `Plane` carriers (`<= 1e-6 mm` strict `ExactOracle` + Pappus-Guldinus volume postcondition, returning `centerline_length_mm` and `tube_outer` / `tube_inner` / `tube_start_cap` / `tube_end_cap` semantic tags).
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
-AI agents can dynamically switch `sync_tol_mm` (and `tolerance_mode`) across all 29 geometric MCP tools depending on the task (everyday precision/speed balance, fast external STEP import, or draft exploration):
+AI agents can dynamically switch `sync_tol_mm` (and `tolerance_mode`) across all 30 geometric MCP tools depending on the task (everyday precision/speed balance, fast external STEP import, or draft exploration):
 
 | `sync_tol_mm` | Tier (`tolerance_tier`) | Recommendation / Use Case |
 | --- | --- | --- |
@@ -63,7 +68,7 @@ git clone https://github.com/tokiryo/cegitsu.git && cd cegitsu && python3 -m ceg
 cegitsu-mcp
 ```
 
-Exposes all 32 MCP tools over standard input/output for MCP clients.
+Exposes all 33 MCP tools over standard input/output for MCP clients.
 
 ### 2. HTTP `/mcp` + Viewer Mesh Bridge
 
@@ -91,7 +96,7 @@ cegitsu export-viewer-mesh --in part.step --out mesh.json
 
 Outputs `"format": "cegis-viewer-mesh-v1"` containing `"healed"` and `"sync_tol_mm"` provenance alongside `positions`, `normals`, `indices`, `faces` (with `semantic_tags`), `edges`, `bbox_min`, and `bbox_max` in `mm` / `deg` (with optional `--heal-ssi`), compatible with [`p3cad`](https://github.com/tokiryo/p3cad).
 
-## 32 MCP Tools Overview
+## 33 MCP Tools Overview
 
 ### 1. Inspection, Semantic Tagging & Diagnostics
 - `inspect_brep`
@@ -120,6 +125,7 @@ Outputs `"format": "cegis-viewer-mesh-v1"` containing `"healed"` and `"sync_tol_
 - `step_offset_sheet`
 - `step_thicken`
 - `step_split_body`
+- `step_tube`
 - `step_loft`
 - `step_patch`
 
