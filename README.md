@@ -1,6 +1,6 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.6`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.7`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
@@ -19,6 +19,9 @@ Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 m
 - **Polar Blow-Up Periodic Unfolding & Self-Seam Carrier Healing (`v0.2.6`)**:
   - Periodic surfaces with collapsed metric-pole fibers (`Sphere`, `Cone`, `Revolution`, and polar-collapsed periodic `BSpline` / `Offset` carriers, tested via metric degeneracy plus 3D periodic fiber collapse) unfold self-seam turnarounds (`+-P`), multi-meridian polar corners (`lunes`, `octants`, `3*pi/2` reflex sectors), interior pole-crossing curves, and subdivided polar blow-up segments into closed, non-wrapping oriented UV domains, preserving lifted longitudes across 8-point Gauss-Legendre moment quadrature (`mass_props`), viewer tessellation (`export-viewer-mesh`), periodic meridian splitting (`step_boolean`), watertight 2-manifold STL export (`export_stl`), and inward-probed seamless single-ring polar caps.
   - `heal_transverse_edges_krawczyk` snaps single-carrier off-surface pole vertices and projects self-seam (`adjacent_faces == [fid, fid]`) 3D curves onto their exact surface carriers while preserving 5-tier `active_sync_tol_scale` early-exit thresholds (single-face `SPHERICAL_SURFACE` `R = 0.625 mm` `B35_spacer.step`: sync error healed `2.418e-6 mm -> 6.40e-9 mm`, `volume_mm3 = 1.0226538585904361`, `surface_area_mm2 = 4.9087385212340413`, `4,996` unhealed / `5,684` healed viewer triangles, `308`-triangle watertight certified STL with `0` boundary / non-manifold edges).
+- **Knot-Scale-Invariant 3D Metric UV Chart & Planar Arrangement Trim Uncrossing (`v0.2.7`)**:
+  - Non-planar viewer tessellation (`cegitsu export-viewer-mesh`) tightens parameter bounds to actual loop extents, welds non-seam/non-pole shared topological `VERTEX_POINT` endpoint samples (`<= 1e-5 mm`) on its private post-audit copy, maps UV trim loops into an affine-knot-invariant 3D physical-millimeter `(U, V)` chart (`ViewerChart`), and guards `join_viewer_corners` against `n == 4` opposite-edge collapse (`1.13e-4 mm^2` micro-triangle B-spline face produces identical `7`-triangle meshes across `[0, 14] x [0, 1]`, `[0, 1000] x [0, 1000]`, and `[-250, -249.99] x [1e-4, 2e-4]` knot domains with `< 1.5e-11 mm^2` area drift while keeping `ExactOracle` pre-audit completely untouched).
+  - `ViewerArrangement` resolves sub-micron non-adjacent grazing pinches, T-junction touches, and self-overlapping trim loops in external `PCURVE`-free STEP exports via sweep-line segment splitting, exact midpoint ray-cast left-winding classification (`W > 0`), twin interior half-edge cancellation, and planar face-cycle boundary extraction (`820`–`923`-face MouseShellLab freeform shells: `face 306` `0.50 µm` non-adjacent B-spline pinch `1,307` triangles and `face 430` / `face 218` micro-faces `7` triangles each, `159,017`–`186,154` total triangles, `0` empty faces).
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
