@@ -1,6 +1,6 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.4`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.5`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
@@ -13,6 +13,9 @@ Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 m
   - `slice_svg` makes `svg_out_path` optional, supports single-audit multi-plane `coords_mm`, and welds cross-face section segments into closed 2D `loops` reporting `bbox_2d`, `width_mm`, `height_mm`, `area_mm2`, `perimeter_mm`, `centroid_2d`, `is_hole`, `parent_loop_id`, `net_area_mm2`, and `face_ids`.
   - `audit_assembly` prioritizes zero-gap `TOUCHING` over `DANGER_BAND`, returns exact 3D witness coordinates (`closest_point_a`, `closest_point_b`, `midpoint_mm`, 0-based `face_id_a` / `face_id_b`) and `closest_non_touching_pair`, prunes clear AABB pairs above 12 parts (`include_clear`, `query_pairs`), and supports in-memory `translate_mm` and `density_g_cm3` mass/bounds rollup (`total_volume_mm3`, `total_mass_g`, `assembly_bbox_min`, `assembly_bbox_max`).
   - New 33rd MCP tool `step_tube` (`cegitsu step-tube`, Feature DAG `op: "tube"`) sweeps solid or hollow (`inner_radius_mm`) circular tubes along rounded 3D polylines (`bend_radius_mm`, `corner_radii_mm`, `closed`) and $G^1$ 3D biarc helical springs (`helix`) using exact analytic `Cylinder` / `Torus` / `Plane` carriers (`<= 1e-6 mm` strict `ExactOracle` + Pappus-Guldinus volume postcondition, returning `centerline_length_mm` and `tube_outer` / `tube_inner` / `tube_start_cap` / `tube_end_cap` semantic tags).
+- **Constrained Convex-Clipped B-Spline Viewer Tessellation & Periodic Isoline Sheet Continuity (`v0.2.5`)**:
+  - Periodic B-spline (`u_closed` / `v_closed`) boundary isolines unwrap continuously to `prev_he_end` across seam crossings (`StepCarrierSet::try_build_exact_isoline_pcurve_2d`), and non-winding periodic trim loops recenter onto the carrier's fundamental domain (`align_loop_sheet`), eliminating false periodic-wrap tears and straight cutaway chords on closed multi-span B-spline shells (`Body.step` rear skirt max chord `40.78 mm -> 3.38 mm`, max 3D surface sagitta `3.19 mm -> 0.0176 mm`, `edge 258` boundary gap `0.388 mm -> 0.0095 mm`).
+  - `cegitsu export-viewer-mesh` decomposes all curved-face UV domains (`rings.size() >= 1`, including notched single loops and nested islands/holes) via sector-disambiguated hole bridging and reflex-grid ear-clipping before binary-searched convex triangle-cell clipping over a knot-seeded, 3D chord-sagitta (`5`–`20 µm`) & normal-deflection adaptive `(u_grid, v_grid)` with `1 µm` spatial seam/pole vertex welding (`RMB.step` `43,952` triangles in `0.26 s` and `1,331`-face `Body.step` `332,995` triangles in `1.43 s`, `0` empty faces, `0` duplicate or overhanging exterior triangles).
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 
