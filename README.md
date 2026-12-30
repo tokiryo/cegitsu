@@ -1,6 +1,6 @@
 # Cegitsu
 
-Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.5`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
+Pure C++20 CPU-only B-Rep CAD kernel & semantic MCP server (`v0.2.6`), engineered for agentic CAD workflows with zero runtime external kernel dependencies.
 
 ## Honest Exactness Guarantee
 
@@ -16,6 +16,9 @@ Every B-Rep modeling operation is gated by an independent `ExactOracle` (`1e-5 m
 - **Constrained Convex-Clipped B-Spline Viewer Tessellation & Periodic Isoline Sheet Continuity (`v0.2.5`)**:
   - Periodic B-spline (`u_closed` / `v_closed`) boundary isolines unwrap continuously to `prev_he_end` across seam crossings (`StepCarrierSet::try_build_exact_isoline_pcurve_2d`), and non-winding periodic trim loops recenter onto the carrier's fundamental domain (`align_loop_sheet`), eliminating false periodic-wrap tears and straight cutaway chords on closed multi-span B-spline shells (`Body.step` rear skirt max chord `40.78 mm -> 3.38 mm`, max 3D surface sagitta `3.19 mm -> 0.0176 mm`, `edge 258` boundary gap `0.388 mm -> 0.0095 mm`).
   - `cegitsu export-viewer-mesh` decomposes all curved-face UV domains (`rings.size() >= 1`, including notched single loops and nested islands/holes) via sector-disambiguated hole bridging and reflex-grid ear-clipping before binary-searched convex triangle-cell clipping over a knot-seeded, 3D chord-sagitta (`5`–`20 µm`) & normal-deflection adaptive `(u_grid, v_grid)` with `1 µm` spatial seam/pole vertex welding (`RMB.step` `43,952` triangles in `0.26 s` and `1,331`-face `Body.step` `332,995` triangles in `1.43 s`, `0` empty faces, `0` duplicate or overhanging exterior triangles).
+- **Polar Blow-Up Periodic Unfolding & Self-Seam Carrier Healing (`v0.2.6`)**:
+  - Periodic surfaces with collapsed metric-pole fibers (`Sphere`, `Cone`, `Revolution`, and polar-collapsed periodic `BSpline` / `Offset` carriers, tested via metric degeneracy plus 3D periodic fiber collapse) unfold self-seam turnarounds (`+-P`), multi-meridian polar corners (`lunes`, `octants`, `3*pi/2` reflex sectors), interior pole-crossing curves, and subdivided polar blow-up segments into closed, non-wrapping oriented UV domains, preserving lifted longitudes across 8-point Gauss-Legendre moment quadrature (`mass_props`), viewer tessellation (`export-viewer-mesh`), periodic meridian splitting (`step_boolean`), watertight 2-manifold STL export (`export_stl`), and inward-probed seamless single-ring polar caps.
+  - `heal_transverse_edges_krawczyk` snaps single-carrier off-surface pole vertices and projects self-seam (`adjacent_faces == [fid, fid]`) 3D curves onto their exact surface carriers while preserving 5-tier `active_sync_tol_scale` early-exit thresholds (single-face `SPHERICAL_SURFACE` `R = 0.625 mm` `B35_spacer.step`: sync error healed `2.418e-6 mm -> 6.40e-9 mm`, `volume_mm3 = 1.0226538585904361`, `surface_area_mm2 = 4.9087385212340413`, `4,996` unhealed / `5,684` healed viewer triangles, `308`-triangle watertight certified STL with `0` boundary / non-manifold edges).
 
 ## 5-Tier Geometric Sync Tolerance (Agent-Selectable via MCP)
 

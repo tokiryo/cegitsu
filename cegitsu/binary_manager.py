@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-CEGITSU_VERSION = "0.2.5"
+CEGITSU_VERSION = "0.2.6"
 RELEASE_TAG = f"v{CEGITSU_VERSION}"
 GITHUB_REPO = "tokiryo/cegitsu"
 
@@ -32,12 +32,12 @@ ASSET_NAMES: Dict[str, Tuple[str, str]] = {
     "windows-x86_64": ("cegitsu-windows-x86_64.zip", "cegitsu.exe"),
 }
 
-# Pinned SHA-256 digests of official v0.2.5 release archives.
+# Pinned SHA-256 digests of official v0.2.6 release archives.
 PINNED_ASSET_SHA256: Dict[str, str] = {
-    "cegitsu-darwin-arm64.tar.gz": "28e90691819de0c6f27d0be26906afc51733252642bd0050ad96dc4514693b37",
-    "cegitsu-darwin-x86_64.tar.gz": "25ee4884e4cfc77d03defcc94a585f212707a6d5c1c419eb4539b34a0d39f563",
-    "cegitsu-linux-x86_64.tar.gz": "5f1d17bed045c30997f8fd1784e3b004bb7ffdf2dab9f9d301bf1fdc98c9607e",
-    "cegitsu-windows-x86_64.zip": "6be99f1940df2be584642353fb791313b31798dd06b66f0f76d7f8e998bdeb03",
+    "cegitsu-darwin-arm64.tar.gz": "d828574c5332187a91ff6e82e82adaeae3db79ebc254a2bf57a4fd06da199bf0",
+    "cegitsu-darwin-x86_64.tar.gz": "e9d993e44c786ae9b27cdd3241ab2898d38c8587ffd2eed4512ed3185cb9a856",
+    "cegitsu-linux-x86_64.tar.gz": "b1eb45e90e529c823c9501d40bd92e0f9b996eb6a573d14840cfb8cf9ab1c277",
+    "cegitsu-windows-x86_64.zip": "118e35eeb81b703e1e32ab8af5ffc017b20c5523f83dfd4858dc5e7f0aaba07d",
 }
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
